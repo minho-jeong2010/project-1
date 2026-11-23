@@ -1,0 +1,6 @@
+{
+  "name": "SONA Vault",
+  "description": "유튜브·멜론·스포티파이·영상 링크와 음악 검색으로 MP3를 오프라인 암호화 보관하고 나만의 맞춤 플레이리스트를 제작·연동하는 오디오 스튜디오",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
