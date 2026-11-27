@@ -37,6 +37,8 @@ interface AddMediaStudioProps {
   onAddTrackFromFile: (file: File, title?: string, artist?: string) => Promise<TrackMetadata>;
   onAfterAdd?: (track: TrackMetadata) => void;
   existingSourceUrls: Set<string>;
+  initialMode?: 'link' | 'search' | 'file';
+  onModeChange?: (mode: 'link' | 'search' | 'file') => void;
 }
 
 const QUICK_SEARCH_TOPICS = ['뉴진스', '아이유', 'Day6', 'Lo-fi Chill', 'City Pop'];
@@ -46,8 +48,26 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
   onAddTrackFromFile,
   onAfterAdd,
   existingSourceUrls,
+  initialMode = 'link',
+  onModeChange,
 }) => {
-  const [mode, setMode] = useState<'link' | 'search' | 'file'>('link');
+  const [mode, setMode] = useState<'link' | 'search' | 'file'>(initialMode);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+    if (initialMode === 'search') {
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [initialMode]);
+
+  const selectMode = (nextMode: 'link' | 'search' | 'file') => {
+    setMode(nextMode);
+    onModeChange?.(nextMode);
+    if (nextMode === 'search') {
+      window.requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  };
 
   // Link resolution state
   const [linkInput, setLinkInput] = useState('');
@@ -205,6 +225,7 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
         artworkUrl: candidate.artworkUrl || pickStudioCover(candidate.title),
         durationSec: candidate.durationSec,
         videoId: candidate.videoId,
+        directStreamUrl: candidate.directStreamUrl,
         previewUrl: candidate.previewUrl,
       });
       setStatusBanner(`"${created.title}" (${candidate.sourceLabel}) MP3 추출 및 오프라인 보관함 저장 완료.`);
@@ -259,7 +280,7 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
             type="button"
             role="tab"
             aria-selected={mode === 'link'}
-            onClick={() => setMode('link')}
+            onClick={() => selectMode('link')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
               mode === 'link'
                 ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm'
@@ -273,7 +294,7 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
             type="button"
             role="tab"
             aria-selected={mode === 'search'}
-            onClick={() => setMode('search')}
+            onClick={() => selectMode('search')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
               mode === 'search'
                 ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm'
@@ -287,7 +308,7 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
             type="button"
             role="tab"
             aria-selected={mode === 'file'}
-            onClick={() => setMode('file')}
+            onClick={() => selectMode('file')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
               mode === 'file'
                 ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm'
@@ -350,6 +371,11 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
                       src={resolved.artworkUrl}
                       alt={resolved.title}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        if (e.currentTarget.dataset.fallbackApplied) return;
+                        e.currentTarget.dataset.fallbackApplied = '1';
+                        e.currentTarget.src = pickStudioCover(resolved.title);
+                      }}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -405,6 +431,7 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -517,6 +544,11 @@ export const AddMediaStudio: React.FC<AddMediaStudioProps> = ({
                               }
                               alt={item.title}
                               referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                if (e.currentTarget.dataset.fallbackApplied) return;
+                                e.currentTarget.dataset.fallbackApplied = '1';
+                                e.currentTarget.src = pickStudioCover(item.title);
+                              }}
                               className="w-full h-full object-cover"
                             />
                             {item.previewUrl && (

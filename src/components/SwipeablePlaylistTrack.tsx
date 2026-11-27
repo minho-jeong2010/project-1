@@ -48,6 +48,7 @@ export const SwipeablePlaylistTrack: React.FC<SwipeablePlaylistTrackProps> = ({
       <motion.div
         style={{x}}
         drag="x"
+        dragDirectionLock
         dragConstraints={{left: -150, right: 0}}
         dragElastic={0.14}
         dragSnapToOrigin
@@ -84,6 +85,11 @@ export const SwipeablePlaylistTrack: React.FC<SwipeablePlaylistTrackProps> = ({
               src={isSafeDisplayUrl(track.artworkUrl) ? track.artworkUrl : pickStudioCover(track.title)}
               alt={track.title}
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (e.currentTarget.dataset.fallbackApplied) return;
+                e.currentTarget.dataset.fallbackApplied = '1';
+                e.currentTarget.src = pickStudioCover(track.title);
+              }}
               className="w-full h-full object-cover"
             />
             <span

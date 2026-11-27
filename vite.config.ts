@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: '플리제작소',
-          short_name: '플리제작소',
+          name: 'Music',
+          short_name: 'Music',
           description: '오프라인 MP3 암호화 보관함 및 맞춤 플레이리스트 스튜디오',
           theme_color: '#0B0D10',
           background_color: '#0B0D10',

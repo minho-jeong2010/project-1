@@ -33,6 +33,10 @@ export interface TrackLyrics {
   matchedArtist?: string;
   instrumental?: boolean;
   fetchedAt: number;
+  syncOffsetSec?: number;
+  syncScale?: number;
+  matchedDuration?: number;
+  syncVersion?: number;
 }
 
 export interface TrackMetadata {
@@ -102,6 +106,9 @@ export interface SearchCandidate {
   externalUrl: string;
   sourceLabel: string;
   videoId?: string;
+  directStreamUrl?: string;
+  publishedText?: string;
+  publishedAgeDays?: number;
 }
 
 export interface ResolvedLinkResult {

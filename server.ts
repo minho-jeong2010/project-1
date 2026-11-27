@@ -271,6 +271,27 @@ interface FederatedSearchItem {
   externalUrl: string;
   sourceLabel: string;
   videoId?: string;
+  directStreamUrl?: string;
+  publishedText?: string;
+  publishedAgeDays?: number;
+}
+
+function parsePublishedAgeDays(text?: string): number | null {
+  if (!text) return null;
+  const s = text.replace(/Streamed|Premiered|최초 공개:/gi, '').trim().toLowerCase();
+  if (!s) return null;
+  if (/방금|초\s*전|분\s*전|시간\s*전|just now|second|minute|hour/i.test(s)) {
+    return 0;
+  }
+  const dayM = s.match(/(\d+)\s*(?:일|day|days)/i);
+  if (dayM) return Number(dayM[1]);
+  const weekM = s.match(/(\d+)\s*(?:주|week|weeks)/i);
+  if (weekM) return Number(weekM[1]) * 7;
+  const monthM = s.match(/(\d+)\s*(?:개월|달|month|months)/i);
+  if (monthM) return Number(monthM[1]) * 30;
+  const yearM = s.match(/(\d+)\s*(?:년|year|years)/i);
+  if (yearM) return Number(yearM[1]) * 365;
+  return null;
 }
 
 function parseClockDuration(text?: string): number {
@@ -290,6 +311,8 @@ function normalizeMatchTokens(str: string): string {
     .normalize('NFC')
     .toLowerCase()
     .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\|.*$/g, ' ')
+    .replace(/(?:ft\.?|feat\.?)\s+.*$/gi, ' ')
     .replace(/official|mv|m\/v|lyrics|audio|topic|full|ver\.?|ost|가사|자막/gi, ' ')
     .replace(/[^\w가-힣]+/g, ' ')
     .trim();
@@ -297,17 +320,22 @@ function normalizeMatchTokens(str: string): string {
 
 async function searchYouTubeResults(
   query: string,
-  mode: 'youtube' | 'youtube_music' | 'youtube_song',
+  mode: 'youtube' | 'youtube_music' | 'youtube_song' | 'youtube_recent_month' | 'youtube_sort_date',
+  timeoutMs = 7000,
 ): Promise<FederatedSearchItem[]> {
   const spParam =
     mode === 'youtube_music'
       ? '&sp=EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D'
       : mode === 'youtube_song'
         ? '&sp=EgIYAw%3D%3D'
-        : '';
+        : mode === 'youtube_recent_month'
+          ? '&sp=EgQIBBAB'
+          : mode === 'youtube_sort_date'
+            ? '&sp=CAISAhAB'
+            : '';
   const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${spParam}`;
   const resp = await fetch(url, {
-    signal: AbortSignal.timeout(7000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -319,7 +347,7 @@ async function searchYouTubeResults(
   const match = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/);
   if (!match?.[1]) return [];
 
-  const data = JSON.parse(match[1]) as {
+  let data: {
     contents?: {
       twoColumnSearchResultsRenderer?: {
         primaryContents?: {
@@ -332,6 +360,7 @@ async function searchYouTubeResults(
                     title?: {runs?: Array<{text?: string}>};
                     ownerText?: {runs?: Array<{text?: string}>};
                     lengthText?: {simpleText?: string};
+                    publishedTimeText?: {simpleText?: string};
                     thumbnail?: {thumbnails?: Array<{url?: string}>};
                   };
                 }>;
@@ -342,12 +371,25 @@ async function searchYouTubeResults(
       };
     };
   };
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    return [];
+  }
 
   const sections =
     data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
   const items: FederatedSearchItem[] = [];
-  const outPlatform = mode === 'youtube' ? 'youtube' : 'youtube_music';
-  const maxItems = mode === 'youtube_song' ? 15 : 8;
+  const outPlatform =
+    mode === 'youtube' || mode === 'youtube_recent_month' || mode === 'youtube_sort_date'
+      ? 'youtube'
+      : 'youtube_music';
+  const maxItems =
+    mode === 'youtube_recent_month' || mode === 'youtube_sort_date'
+      ? 20
+      : mode === 'youtube_song'
+        ? 15
+        : 8;
 
   for (const sec of sections) {
     const contents = sec.itemSectionRenderer?.contents || [];
@@ -357,6 +399,8 @@ async function searchYouTubeResults(
       const rawTitle = v.title?.runs?.map((r) => r.text || '').join('') || '';
       if (!rawTitle) continue;
       const channel = (v.ownerText?.runs?.[0]?.text || 'YouTube').replace(/ - Topic$/i, '').trim();
+      const publishedText = (v.publishedTimeText?.simpleText || '').trim();
+      const publishedAgeDays = parsePublishedAgeDays(publishedText);
       const thumb =
         v.thumbnail?.thumbnails?.[v.thumbnail.thumbnails.length - 1]?.url ||
         `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
@@ -376,6 +420,8 @@ async function searchYouTubeResults(
             : `https://www.youtube.com/watch?v=${v.videoId}`,
         sourceLabel: outPlatform === 'youtube_music' ? 'YouTube Music' : 'YouTube',
         videoId: v.videoId,
+        publishedText: publishedText || undefined,
+        publishedAgeDays: publishedAgeDays ?? undefined,
       });
       if (items.length >= maxItems) return items;
     }
@@ -643,7 +689,7 @@ async function fetchYouTubeRadioMix(videoId: string): Promise<FederatedSearchIte
   const match = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/);
   if (!match?.[1]) return [];
 
-  const data = JSON.parse(match[1]) as {
+  let data: {
     contents?: {
       twoColumnWatchNextResults?: {
         playlist?: {
@@ -662,6 +708,11 @@ async function fetchYouTubeRadioMix(videoId: string): Promise<FederatedSearchIte
       };
     };
   };
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    return [];
+  }
 
   const plContents =
     data.contents?.twoColumnWatchNextResults?.playlist?.playlist?.contents || [];
@@ -719,18 +770,47 @@ function cleanSongMeta(rawTitle: string, rawArtist: string): CleanSongMeta {
     .normalize('NFC')
     .replace(/ - Topic$/i, '')
     .replace(KNOWN_LABEL_CHANNEL_RE, '')
+    .replace(/\b(OFFICIAL\s*CHANNEL|OFFICIAL|CHANNEL|MUSIC)\b/gi, ' ')
     .replace(/^\[[^\]]*\]\s*/g, '')
     .replace(/^[및&\s,]+|[및&\s,]+$/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
-  let title = (rawTitle || '')
+  const preprocessedTitle = (rawTitle || '')
     .normalize('NFC')
+    .replace(/\p{Extended_Pictographic}/gu, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\([^)]*(official|mv|m\/v|video|lyrics|가사|자막|ost|part|audio|live|performance|ver\.?|color\s*coded|han|rom|eng)[^)]*\)/gi, ' ')
+    .replace(/【[^】]*】/g, ' ')
+    .replace(/\([^)]*(official|mv|m\/v|video|lyrics|가사|자막|번역|해석|ost|part|audio|live|performance|ver\.?|color\s*coded|han|rom|eng|타이틀곡|뮤직비디오)[^)]*\)/gi, ' ')
     .replace(/\b(Official\s*(Music\s*)?Video|Official\s*M\/V|Official\s*Audio|Music\s*Video|M\/V|MV)\b/gi, ' ')
     .replace(/["'“”‘’]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Split by pipe/colon captions (e.g. "롤 아케인 OST | 팀을 승리로 이끌 노래 : Imagine Dragons & JID - Enemy")
+  // and pick the segment most likely containing "Artist - Song" or the core song title
+  const pipeParts = preprocessedTitle
+    .split('|')
+    .flatMap((seg) => seg.split(/\s+:\s+|:\s+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let title = preprocessedTitle;
+  if (pipeParts.length > 1) {
+    const captionPenaltyRe =
+      /ost|타이틀곡|공식|뮤직비디오|뮤직|비디오|가사|번역|해석|자막|노래|추천|모음|플레이리스트|이끌|승리|reaction|리액션/i;
+    const scoredParts = pipeParts.map((part, idx) => {
+      let s = 0;
+      if (part.includes(' - ') || part.includes(' _ ')) s += 100;
+      if (captionPenaltyRe.test(part)) s -= 45;
+      if (/[a-zA-Z]{2,}/.test(part)) s += 10;
+      if (part.length >= 3 && part.length <= 65) s += 8;
+      if (idx === 0) s += 3;
+      return {part, s};
+    });
+    scoredParts.sort((a, b) => b.s - a.s);
+    title = scoredParts[0].part;
+  }
 
   // Fallback if stripping brackets emptied the title
   if (!title) {
@@ -756,8 +836,8 @@ function cleanSongMeta(rawTitle: string, rawArtist: string): CleanSongMeta {
     if (underscorePair) {
       artist = left;
       title = right;
-    } else if (right.length >= left.length || left.length <= 18) {
-      // Standard "Artist - Song Title" format (overrides YouTube channel uploader like "웅키")
+    } else if (right.length >= left.length || left.length <= 24) {
+      // Standard "Artist - Song Title" format (overrides YouTube channel uploader)
       artist = left;
       title = right;
     } else {
@@ -767,23 +847,55 @@ function cleanSongMeta(rawTitle: string, rawArtist: string): CleanSongMeta {
     }
   }
 
-  // Strip remaining parenthetical tags like (Lee Boram) for clean search queries
-  const bareTitle = title.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim() || title;
-  const bareArtist = artist.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim() || artist;
+  // Strip remaining parenthetical tags & feat/ft clauses for clean search queries
+  const bareTitle =
+    title
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim() || title;
+  const bareArtist =
+    artist
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\s*(?:&|,|feat\.?|ft\.?|x)\s+.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim() || artist;
+
+  // Extract Latin alias from mixed-script channel/artist name (e.g., "ピノキオピー PINOCCHIOP" -> "PINOCCHIOP")
+  const latinArtistTokens = uploaderArtist.match(/[a-zA-Z][a-zA-Z0-9._-]{2,}/g) || [];
+  const latinArtist = latinArtistTokens.join(' ').trim();
 
   const queries: string[] = [];
   if (bareArtist && bareTitle) {
     queries.push(`${bareArtist} ${bareTitle}`);
+  }
+  if (bareTitle.includes('/')) {
+    const slashParts = bareTitle
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 2);
+    // Prioritize Latin-script slash variants first (e.g. "PINOCCHIOP ENEMy")
+    const orderedParts = [...slashParts].sort((a, b) => {
+      const aLat = /[a-zA-Z]{2,}/.test(a) ? 1 : 0;
+      const bLat = /[a-zA-Z]{2,}/.test(b) ? 1 : 0;
+      return bLat - aLat;
+    });
+    for (const part of orderedParts) {
+      if (latinArtist && latinArtist.toLowerCase() !== bareArtist.toLowerCase()) {
+        queries.push(`${latinArtist} ${part}`);
+      }
+      if (bareArtist) queries.push(`${bareArtist} ${part}`);
+      queries.push(part);
+    }
+  }
+  if (latinArtist && latinArtist.toLowerCase() !== bareArtist.toLowerCase() && bareTitle) {
+    queries.push(`${latinArtist} ${bareTitle}`);
   }
   if (bareTitle) {
     queries.push(bareTitle);
   }
   if (uploaderArtist && uploaderArtist !== bareArtist && bareTitle) {
     queries.push(`${uploaderArtist} ${bareTitle}`);
-  }
-  if (bareTitle.includes('/')) {
-    const firstPart = bareTitle.split('/')[0]?.trim();
-    if (firstPart && firstPart.length >= 2) queries.push(firstPart);
   }
 
   return {
@@ -856,7 +968,15 @@ async function resolveSoundCloudTranscodingUrl(
   track: SoundCloudTrackObject,
   clientId: string,
 ): Promise<string | null> {
-  const transcodings = track.media?.transcodings || [];
+  const transcodings = (track.media?.transcodings || []).filter((tr) => {
+    const proto = (tr.format?.protocol || '').toLowerCase();
+    const url = (tr.url || '').toLowerCase();
+    // Skip DRM-encrypted HLS streams (cbcs / cenc) which ffmpeg cannot decrypt to MP3
+    if (proto.includes('encrypted') || url.includes('/cbcs') || url.includes('/cenc')) {
+      return false;
+    }
+    return Boolean(tr.url);
+  });
   if (transcodings.length === 0) return null;
 
   const sorted = [...transcodings].sort((a, b) => {
@@ -864,33 +984,39 @@ async function resolveSoundCloudTranscodingUrl(
       const preset = (tr.preset || '').toLowerCase();
       const mime = (tr.format?.mime_type || '').toLowerCase();
       let s = 0;
-      if (preset.includes('flac') || preset.includes('wav') || preset.includes('lossless')) s += 160;
-      else if (preset.includes('aac_256') || preset.includes('hq')) s += 120;
-      else if (preset.includes('aac_160')) s += 85;
+      if (tr.format?.protocol === 'progressive') s += 150;
+      if (preset.includes('aac_160') || preset.includes('hq')) s += 95;
       else if (preset.includes('opus')) s += 70;
-      else if (preset.includes('mp3')) s += 35;
-      else if (preset.includes('abr_sq')) s += 20;
-      else if (preset.includes('aac_96')) s += 10;
+      else if (preset.includes('mp3')) s += 60;
+      else if (preset.includes('aac_256')) s += 55;
+      else if (preset.includes('abr_sq')) s += 30;
+      else if (preset.includes('aac_96')) s += 20;
       if (mime.includes('mp4a') || mime.includes('opus')) s += 10;
-      else if (mime.includes('mpeg')) s += 5;
-      if (tr.format?.protocol === 'progressive') s += 5;
+      else if (mime.includes('mpeg') && !mime.includes('mpegurl')) s += 5;
       return s;
     };
     return score(b) - score(a);
   });
 
-  for (const tr of sorted) {
-    if (!tr.url) continue;
-    try {
-      const metaResp = await fetch(`${tr.url}?client_id=${encodeURIComponent(clientId)}`, {
-        signal: AbortSignal.timeout(5500),
-      });
-      if (metaResp.ok) {
+  // Resolve top 2 transcoding options in parallel for sub-second speed
+  for (let i = 0; i < Math.min(sorted.length, 4); i += 2) {
+    const batch = sorted.slice(i, i + 2).filter((tr) => Boolean(tr.url));
+    const settled = await Promise.allSettled(
+      batch.map(async (tr) => {
+        const metaResp = await fetch(`${tr.url}?client_id=${encodeURIComponent(clientId)}`, {
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!metaResp.ok) return null;
         const metaJson = (await metaResp.json()) as {url?: string};
-        if (metaJson.url) return metaJson.url;
+        const resolvedUrl = metaJson.url || '';
+        if (!resolvedUrl || /\/(cbcs|cenc)\//i.test(resolvedUrl)) return null;
+        return resolvedUrl;
+      }),
+    );
+    for (const item of settled) {
+      if (item.status === 'fulfilled' && item.value) {
+        return item.value;
       }
-    } catch {
-      // try next transcoding
     }
   }
   return null;
@@ -900,7 +1026,12 @@ function isFullValidSoundCloudTrack(track: SoundCloudTrackObject, queryRaw: stri
   if (!track.streamable || track.policy === 'SNIP') return false;
   if (!track.duration || track.duration < 75_000 || track.duration > 660_000) return false;
   if (track.full_duration && track.duration < track.full_duration * 0.85) return false;
-  if (!track.media?.transcodings?.length) return false;
+  const usableTranscodings = (track.media?.transcodings || []).filter((tr) => {
+    const proto = (tr.format?.protocol || '').toLowerCase();
+    const url = (tr.url || '').toLowerCase();
+    return Boolean(tr.url) && !proto.includes('encrypted') && !url.includes('/cbcs') && !url.includes('/cenc');
+  });
+  if (usableTranscodings.length === 0) return false;
 
   const titleLower = (track.title || '').toLowerCase();
   const queryLower = queryRaw.toLowerCase();
@@ -954,12 +1085,14 @@ function scoreSoundCloudCandidate(
   const durSec = Math.round((track.duration || 0) / 1000);
   if (expectedDurationSec && expectedDurationSec >= 75 && expectedDurationSec <= 600) {
     const diff = Math.abs(durSec - expectedDurationSec);
-    if (diff <= 15) score += 25;
-    else if (diff <= 35) score += 12;
-    else if (diff > 90) score -= 20;
+    if (diff <= 3) score += 40;
+    else if (diff <= 7) score += 24;
+    else if (diff <= 14) score += 8;
+    else if (diff > 40) score -= 70;
+    else if (diff > 20) score -= 35;
   }
 
-  score += Math.min(18, Math.log10((track.playback_count || 1) + 1) * 2.5);
+  score += Math.min(14, Math.log10((track.playback_count || 1) + 1) * 2);
   return score;
 }
 
@@ -982,15 +1115,15 @@ async function searchSoundCloudFullTrack(
   const runQuery = async (q: string): Promise<SoundCloudTrackObject[]> => {
     const url = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(
       q,
-    )}&client_id=${encodeURIComponent(clientId)}&limit=20`;
-    let resp = await fetch(url, {signal: AbortSignal.timeout(6500)});
+    )}&client_id=${encodeURIComponent(clientId)}&limit=15`;
+    let resp = await fetch(url, {signal: AbortSignal.timeout(3800)});
     if (resp.status === 401 || resp.status === 403) {
       clientId = await getSoundCloudClientId(true);
       resp = await fetch(
         `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(
           q,
-        )}&client_id=${encodeURIComponent(clientId)}&limit=20`,
-        {signal: AbortSignal.timeout(6500)},
+        )}&client_id=${encodeURIComponent(clientId)}&limit=15`,
+        {signal: AbortSignal.timeout(3800)},
       );
     }
     if (!resp.ok) return [];
@@ -1000,9 +1133,7 @@ async function searchSoundCloudFullTrack(
 
   const seenTrackIds = new Set<number>();
   const validScored: Array<{track: SoundCloudTrackObject; score: number}> = [];
-
-  for (const q of cleaned.queries.slice(0, 3)) {
-    const batch = await runQuery(q);
+  const ingestBatch = (batch: SoundCloudTrackObject[]) => {
     for (const t of batch) {
       if (t.id && seenTrackIds.has(t.id)) continue;
       if (t.id) seenTrackIds.add(t.id);
@@ -1012,15 +1143,19 @@ async function searchSoundCloudFullTrack(
         validScored.push({track: t, score: sc});
       }
     }
-    // Stop early only once we already found a strong non-variant full-length match
-    if (validScored.some((entry) => entry.score >= 55)) {
-      break;
-    }
+  };
+
+  // Run top 4 queries in parallel so multilingual/caption titles finish in a single round-trip
+  const primaryBatches = await Promise.allSettled(
+    cleaned.queries.slice(0, 4).map((q) => runQuery(q)),
+  );
+  for (const resItem of primaryBatches) {
+    if (resItem.status === 'fulfilled') ingestBatch(resItem.value);
   }
 
   validScored.sort((a, b) => b.score - a.score);
 
-  for (const entry of validScored.slice(0, 5)) {
+  for (const entry of validScored.slice(0, 3)) {
     const streamUrl = await resolveSoundCloudTranscodingUrl(entry.track, clientId);
     if (streamUrl) {
       return {
@@ -1123,6 +1258,8 @@ async function resolveFullAudioMatch(meta: {
     }
   }
 
+  // Start Audius fallback concurrently so fallback incurs zero extra serial wait
+  const audiusFallbackPromise = searchAudiusFullTrack(meta.title, meta.artist).catch(() => null);
   const scMatch = await searchSoundCloudFullTrack(
     meta.title,
     meta.artist,
@@ -1130,7 +1267,7 @@ async function resolveFullAudioMatch(meta: {
   ).catch(() => null);
   if (scMatch) return scMatch;
 
-  return await searchAudiusFullTrack(meta.title, meta.artist);
+  return await audiusFallbackPromise;
 }
 
 async function fetchBufferWithLimit(url: string, maxBytes: number): Promise<{buffer: Buffer; contentType: string}> {
@@ -1178,6 +1315,117 @@ function sanitizeMetadataText(val: string, fallback: string): string {
   return cleaned || fallback;
 }
 
+const extractedMp3Cache = new Map<
+  string,
+  {mp3Buffer: Buffer; durationSec: number; expiresAt: number}
+>();
+
+function getCachedExtractedMp3(key: string): {mp3Buffer: Buffer; durationSec: number} | null {
+  const hit = extractedMp3Cache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt < Date.now()) {
+    extractedMp3Cache.delete(key);
+    return null;
+  }
+  return {mp3Buffer: hit.mp3Buffer, durationSec: hit.durationSec};
+}
+
+function setCachedExtractedMp3(key: string, mp3Buffer: Buffer, durationSec: number): void {
+  const now = Date.now();
+  for (const [k, v] of extractedMp3Cache.entries()) {
+    if (v.expiresAt < now) extractedMp3Cache.delete(k);
+  }
+  if (extractedMp3Cache.size >= 16) {
+    const oldestKey = extractedMp3Cache.keys().next().value;
+    if (oldestKey) extractedMp3Cache.delete(oldestKey);
+  }
+  extractedMp3Cache.set(key, {
+    mp3Buffer,
+    durationSec,
+    expiresAt: now + 10 * 60 * 1000,
+  });
+}
+
+async function downloadHlsToBuffer(
+  playlistUrl: string,
+  maxBytes: number,
+  validatedHosts: Set<string>,
+  depth = 0,
+): Promise<{buffer: Buffer; ext: string} | null> {
+  if (depth > 2) return null;
+  const parsed = await validateExternalUrl(playlistUrl);
+  validatedHosts.add(parsed.hostname.toLowerCase());
+
+  const resp = await fetch(playlistUrl, {
+    signal: AbortSignal.timeout(3500),
+    headers: {'User-Agent': 'SONA-Vault/1.0'},
+  });
+  if (!resp.ok) return null;
+  const text = await resp.text();
+  if (!text.includes('#EXTM3U')) return null;
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Follow variant playlist if this is an HLS master playlist
+  if (lines.some((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
+    const firstVariant = lines.find((l) => !l.startsWith('#'));
+    if (!firstVariant) return null;
+    const variantUrl = new URL(firstVariant, resp.url || playlistUrl).toString();
+    return downloadHlsToBuffer(variantUrl, maxBytes, validatedHosts, depth + 1);
+  }
+
+  // Fallback to ffmpeg if stream segments are AES encrypted
+  if (lines.some((l) => l.startsWith('#EXT-X-KEY:') && !l.includes('METHOD=NONE'))) {
+    return null;
+  }
+
+  const baseUrl = resp.url || playlistUrl;
+  const initLine = lines.find((l) => l.startsWith('#EXT-X-MAP:'));
+  let initUrl: string | null = null;
+  if (initLine) {
+    const uriMatch = initLine.match(/URI="([^"]+)"/);
+    if (uriMatch?.[1]) {
+      initUrl = new URL(uriMatch[1], baseUrl).toString();
+    }
+  }
+
+  const segUrls = lines
+    .filter((l) => !l.startsWith('#'))
+    .map((l) => new URL(l, baseUrl).toString());
+  if (segUrls.length === 0) return null;
+
+  const ensureHostSafe = async (u: string) => {
+    const h = new URL(u).hostname.toLowerCase();
+    if (!validatedHosts.has(h)) {
+      await validateExternalUrl(u);
+      validatedHosts.add(h);
+    }
+  };
+
+  if (initUrl) await ensureHostSafe(initUrl);
+  for (const su of segUrls) await ensureHostSafe(su);
+
+  let totalBytes = 0;
+  const fetchSeg = async (u: string): Promise<Buffer> => {
+    const sr = await fetch(u, {signal: AbortSignal.timeout(10000)});
+    if (!sr.ok) throw new Error(`HLS segment failed (${sr.status})`);
+    const buf = Buffer.from(await sr.arrayBuffer());
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxBytes) throw new Error('미디어 크기가 제한을 초과했습니다.');
+    return buf;
+  };
+
+  const [initBuf, ...segBuffers] = await Promise.all([
+    initUrl ? fetchSeg(initUrl) : Promise.resolve(Buffer.alloc(0)),
+    ...segUrls.map(fetchSeg),
+  ]);
+  const ext = initUrl || segUrls[0].includes('.mp4') || segUrls[0].includes('.m4s') ? 'mp4' : 'ts';
+  return {buffer: Buffer.concat([initBuf, ...segBuffers]), ext};
+}
+
 async function transcodeBufferToMp3(
   inputBuffer: Buffer,
   inputExt: string,
@@ -1200,10 +1448,12 @@ async function transcodeBufferToMp3(
         'libmp3lame',
         '-b:a',
         '320k',
-        '-compression_level',
+        '-write_xing',
         '0',
-        '-ar',
-        '48000',
+        '-compression_level',
+        '9',
+        '-threads',
+        '0',
         '-ac',
         '2',
         '-id3v2_version',
@@ -1213,10 +1463,10 @@ async function transcodeBufferToMp3(
         '-metadata',
         `artist=${sanitizeMetadataText(meta.artist, 'Unknown Artist')}`,
         '-metadata',
-        `album=${sanitizeMetadataText(meta.album, '플리제작소')}`,
+        `album=${sanitizeMetadataText(meta.album, 'Music')}`,
         outPath,
       ],
-      {timeout: 75000},
+      {timeout: 30000},
     );
     const mp3Buffer = await fs.readFile(outPath);
     const estDuration = Math.max(5, Math.round((mp3Buffer.byteLength * 8) / 320000));
@@ -1232,6 +1482,62 @@ async function transcodeStreamUrlToMp3(
   fallbackDurationSec: number,
 ): Promise<{mp3Buffer: Buffer; durationSec: number}> {
   await validateExternalUrl(streamUrl);
+
+  // Fast path: download HLS (.m3u8) segments concurrently in Node then encode with fast LAME CBR 320k
+  if (/\.m3u8(\?|$)|playlist\.m3u8|hls/i.test(streamUrl)) {
+    try {
+      const hls = await downloadHlsToBuffer(streamUrl, 65 * 1024 * 1024, new Set<string>());
+      if (hls && hls.buffer.byteLength > 20_000) {
+        const transcoded = await transcodeBufferToMp3(hls.buffer, hls.ext, meta);
+        if (transcoded.mp3Buffer.byteLength >= 100_000) {
+          return {
+            mp3Buffer: transcoded.mp3Buffer,
+            durationSec: transcoded.durationSec >= 10 ? transcoded.durationSec : fallbackDurationSec,
+          };
+        }
+      }
+    } catch {
+      // fall through to direct stream fallback
+    }
+  } else {
+    // Fast path for progressive streams: download in Node (~0.5s) then transcode locally
+    try {
+      const {buffer, contentType} = await fetchBufferWithLimit(streamUrl, 65 * 1024 * 1024);
+      const isPlaylistManifest =
+        contentType.toLowerCase().includes('mpegurl') ||
+        buffer.subarray(0, 16).toString('utf8').includes('#EXTM3U');
+      if (isPlaylistManifest) {
+        const hls = await downloadHlsToBuffer(streamUrl, 65 * 1024 * 1024, new Set<string>());
+        if (hls && hls.buffer.byteLength > 20_000) {
+          const transcoded = await transcodeBufferToMp3(hls.buffer, hls.ext, meta);
+          if (transcoded.mp3Buffer.byteLength >= 100_000) {
+            return {
+              mp3Buffer: transcoded.mp3Buffer,
+              durationSec: transcoded.durationSec >= 10 ? transcoded.durationSec : fallbackDurationSec,
+            };
+          }
+        }
+      } else if (buffer.byteLength > 20_000) {
+        let ext = 'm4a';
+        const ctLower = contentType.toLowerCase();
+        if ((ctLower.includes('mpeg') && !ctLower.includes('mpegurl')) || /\.mp3(\?|$)/i.test(streamUrl)) {
+          ext = 'mp3';
+        } else if (ctLower.includes('mp4') || /\.mp4(\?|$)/i.test(streamUrl)) ext = 'mp4';
+        else if (ctLower.includes('webm') || /\.webm(\?|$)/i.test(streamUrl)) ext = 'webm';
+        else if (ctLower.includes('ogg')) ext = 'ogg';
+        const transcoded = await transcodeBufferToMp3(buffer, ext, meta);
+        if (transcoded.mp3Buffer.byteLength >= 100_000) {
+          return {
+            mp3Buffer: transcoded.mp3Buffer,
+            durationSec: transcoded.durationSec >= 10 ? transcoded.durationSec : fallbackDurationSec,
+          };
+        }
+      }
+    } catch {
+      // fall through to direct ffmpeg HTTP stream
+    }
+  }
+
   await fs.mkdir(TMP_ROOT, {recursive: true});
   const outPath = safeTempPath('mp3');
 
@@ -1247,10 +1553,12 @@ async function transcodeStreamUrlToMp3(
         'libmp3lame',
         '-b:a',
         '320k',
-        '-compression_level',
+        '-write_xing',
         '0',
-        '-ar',
-        '48000',
+        '-compression_level',
+        '9',
+        '-threads',
+        '0',
         '-ac',
         '2',
         '-id3v2_version',
@@ -1260,19 +1568,17 @@ async function transcodeStreamUrlToMp3(
         '-metadata',
         `artist=${sanitizeMetadataText(meta.artist, 'Unknown Artist')}`,
         '-metadata',
-        `album=${sanitizeMetadataText(meta.album, '플리제작소')}`,
+        `album=${sanitizeMetadataText(meta.album, 'Music')}`,
         outPath,
       ],
-      {timeout: 110000},
+      {timeout: 18000},
     );
     const mp3Buffer = await fs.readFile(outPath);
     if (mp3Buffer.byteLength < 100_000) {
       throw new Error('변환된 음원 길이가 너무 짧습니다.');
     }
-    const estDuration = Math.max(
-      fallbackDurationSec,
-      Math.round((mp3Buffer.byteLength * 8) / 320000),
-    );
+    const rawDur = Math.round((mp3Buffer.byteLength * 8) / 320000);
+    const estDuration = rawDur >= 10 ? rawDur : fallbackDurationSec;
     return {mp3Buffer, durationSec: estDuration};
   } finally {
     await Promise.allSettled([fs.unlink(outPath)]);
@@ -1300,11 +1606,22 @@ function parseLrcText(lrc: string): ParsedLyricLine[] {
   if (!lrc) return [];
   const parsed: ParsedLyricLine[] = [];
   const timeTagRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const wordTagRe = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g;
+
+  // Standard LRC [offset:+/-ms]: positive shifts lyrics earlier, negative shifts later
+  let offsetSec = 0;
+  const offsetMatch = lrc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  if (offsetMatch?.[1]) {
+    const offsetMs = Number(offsetMatch[1]);
+    if (Number.isFinite(offsetMs)) {
+      offsetSec = offsetMs / 1000;
+    }
+  }
 
   for (const rawLine of lrc.split(/\r?\n/)) {
     const matches = [...rawLine.matchAll(timeTagRe)];
     if (matches.length === 0) continue;
-    const text = rawLine.replace(timeTagRe, '').trim();
+    const text = rawLine.replace(timeTagRe, '').replace(wordTagRe, '').replace(/\s+/g, ' ').trim();
     if (!text) continue;
 
     for (const m of matches) {
@@ -1317,7 +1634,8 @@ function parseLrcText(lrc: string): ParsedLyricLine[] {
           : fracRaw.length === 2
             ? Number(fracRaw) / 100
             : Number(fracRaw) / 10;
-      const timeSec = mins * 60 + secs + frac;
+      const rawTimeSec = mins * 60 + secs + frac;
+      const timeSec = Math.max(0, rawTimeSec - offsetSec);
       if (Number.isFinite(timeSec)) {
         parsed.push({timeSec, text});
       }
@@ -1401,6 +1719,52 @@ function mapLrcEntryToCandidate(entry: LrcLibEntry, sourceLabel = 'LRCLIB') {
   };
 }
 
+const KOREAN_ARTIST_ALIASES: Record<string, string> = {
+  '아이유': 'IU',
+  '에픽하이': 'Epik High',
+  '뉴진스': 'NewJeans',
+  '방탄소년단': 'BTS',
+  '블랙핑크': 'BLACKPINK',
+  '세븐틴': 'SEVENTEEN',
+  '에스파': 'aespa',
+  '아이브': 'IVE',
+  '르세라핌': 'LE SSERAFIM',
+  '데이식스': 'DAY6',
+  '태연': 'TAEYEON',
+  '지코': 'ZICO',
+  '악뮤': 'AKMU',
+  '악동뮤지션': 'AKMU',
+  '폴킴': 'Paul Kim',
+  '헤이즈': 'Heize',
+  '성시경': 'Sung Si Kyung',
+  '임영웅': 'Lim Young Woong',
+  '잔나비': 'JANNABI',
+  '크러쉬': 'Crush',
+  '백예린': 'Yerin Baek',
+  '비비': 'BIBI',
+  '볼빨간사춘기': 'BOL4',
+  '투모로우바이투게더': 'TOMORROW X TOGETHER',
+  '엔하이픈': 'ENHYPEN',
+  '스트레이키즈': 'Stray Kids',
+  '스트레이 키즈': 'Stray Kids',
+  '트와이스': 'TWICE',
+  '레드벨벳': 'Red Velvet',
+  '엔믹스': 'NMIXX',
+  '아일릿': 'ILLIT',
+  '키스오브라이프': 'KISS OF LIFE',
+  '라이즈': 'RIIZE',
+  '투어스': 'TWS',
+  '플레이브': 'PLAVE',
+  '너드커넥션': 'Nerd Connection',
+  '윤하': 'YOUNHA',
+  '장범준': 'Jang Beom June',
+  '박효신': 'Park Hyo Shin',
+  '이무진': 'Lee Mujin',
+  '다비치': 'DAVICHI',
+  '멜로망스': 'MeloMance',
+  '십센치': '10CM',
+};
+
 async function fetchLyricsPayload(opts: {
   title: string;
   artist: string;
@@ -1408,9 +1772,18 @@ async function fetchLyricsPayload(opts: {
   durationSec: number;
 }) {
   const cleaned = cleanSongMeta(opts.title || opts.manualQuery, opts.artist);
+  const artistLower = cleaned.artist.toLowerCase();
+  const aliasArtist =
+    KOREAN_ARTIST_ALIASES[cleaned.artist] ||
+    Object.entries(KOREAN_ARTIST_ALIASES).find(([ko]) => artistLower.includes(ko))?.[1] ||
+    '';
+
   const queryList: string[] = [];
   if (opts.manualQuery) {
     queryList.push(opts.manualQuery);
+  }
+  if (aliasArtist && cleaned.title) {
+    queryList.push(`${aliasArtist} ${cleaned.title}`);
   }
   for (const q of cleaned.queries) {
     if (!queryList.includes(q)) queryList.push(q);
@@ -1420,11 +1793,11 @@ async function fetchLyricsPayload(opts: {
   }
 
   const exactPromise =
-    !opts.manualQuery && cleaned.title && cleaned.artist
-      ? fetchLrcLibExact(cleaned.title, cleaned.artist, opts.durationSec)
+    !opts.manualQuery && cleaned.title && (aliasArtist || cleaned.artist)
+      ? fetchLrcLibExact(cleaned.title, aliasArtist || cleaned.artist, opts.durationSec)
       : Promise.resolve(null);
 
-  const searchPromises = queryList.slice(0, 2).map((q) => fetchLrcLibSearch(q));
+  const searchPromises = queryList.slice(0, 3).map((q) => fetchLrcLibSearch(q));
   const [exactMatch, ...searchBatches] = await Promise.all([exactPromise, ...searchPromises]);
 
   let pool: LrcLibEntry[] = [];
@@ -1433,9 +1806,9 @@ async function fetchLyricsPayload(opts: {
     pool.push(...batch);
   }
 
-  // Fallback extra query if first 2 yielded nothing
-  if (pool.length === 0 && queryList[2]) {
-    pool.push(...(await fetchLrcLibSearch(queryList[2])));
+  // Fallback extra query if first 3 yielded nothing
+  if (pool.length === 0 && queryList[3]) {
+    pool.push(...(await fetchLrcLibSearch(queryList[3])));
   }
 
   const seenIds = new Set<number>();
@@ -1449,9 +1822,12 @@ async function fetchLyricsPayload(opts: {
   const targetTitleTokens = normalizeMatchTokens(opts.manualQuery || cleaned.title)
     .split(' ')
     .filter((w) => w.length >= 2);
-  const targetArtistTokens = normalizeMatchTokens(cleaned.artist)
-    .split(' ')
-    .filter((w) => w.length >= 2);
+  const targetArtistTokens = Array.from(
+    new Set([
+      ...normalizeMatchTokens(cleaned.artist).split(' ').filter((w) => w.length >= 2),
+      ...normalizeMatchTokens(aliasArtist).split(' ').filter((w) => w.length >= 2),
+    ]),
+  );
   const queryWantsVariant = VARIANT_MISMATCH_RE.test(opts.manualQuery || opts.title);
 
   const scored = deduped
@@ -1468,17 +1844,35 @@ async function fetchLyricsPayload(opts: {
       else if (hasPlain) score += 10;
       if (entry.instrumental && !hasSynced && !hasPlain) score -= 40;
 
+      let titleHits = 0;
       for (const tok of targetTitleTokens) {
-        if (cTitle.includes(tok)) score += 12;
+        if (cTitle.includes(tok)) {
+          titleHits++;
+          score += 14;
+        }
       }
+      let artistHits = 0;
       for (const tok of targetArtistTokens) {
-        if (cArtist.includes(tok) || cTitle.includes(tok)) score += 10;
+        if (cArtist.includes(tok) || cTitle.includes(tok)) {
+          artistHits++;
+          score += 14;
+        }
       }
+      // Never let duration proximity pick an unrelated artist (e.g. Eric Clapton over NewJeans)
+      if (!opts.manualQuery && targetArtistTokens.length > 0 && artistHits === 0) {
+        score -= 90;
+      }
+      if (!opts.manualQuery && targetTitleTokens.length > 0 && titleHits === 0) {
+        score -= 60;
+      }
+
       if (opts.durationSec > 10 && typeof entry.duration === 'number' && entry.duration > 10) {
         const diff = Math.abs(entry.duration - opts.durationSec);
-        if (diff <= 4) score += 22;
+        if (diff <= 2) score += 42;
+        else if (diff <= 5) score += 24;
         else if (diff <= 10) score += 10;
-        else if (diff > 35) score -= 12;
+        else if (diff > 30) score -= 45;
+        else if (diff > 15) score -= 20;
       }
       if (!queryWantsVariant && VARIANT_MISMATCH_RE.test(`${entry.trackName || ''} ${entry.albumName || ''}`)) {
         score -= 18;
@@ -1502,6 +1896,7 @@ async function fetchLyricsPayload(opts: {
       source: primary.source,
       matchedTitle: primary.matchedTitle,
       matchedArtist: primary.matchedArtist,
+      matchedDuration: primary.duration,
       instrumental: primary.instrumental,
       fetchedAt: Date.now(),
       candidates: mappedCandidates,
@@ -1558,6 +1953,9 @@ async function fetchLyricsPayload(opts: {
 }
 
 async function startServer() {
+  // Pre-warm SoundCloud client_id on boot so the first user track extract has zero cold delay
+  void getSoundCloudClientId().catch(() => {});
+
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({limit: '2mb'}));
@@ -1723,10 +2121,14 @@ async function startServer() {
         }
       }
 
-      // Verify in small batches that each recommended track has a genuine full-length audio stream (>= 75s, NOT 30s highlight or synth)
+      // Verify in parallel batches of 10 with a 5.5s speed budget once >= 5 tracks are ready
+      const verifyStartAt = Date.now();
       const verifiedItems: FederatedSearchItem[] = [];
-      for (let i = 0; i < candidatePool.length && verifiedItems.length < targetCount; i += 5) {
-        const batch = candidatePool.slice(i, i + 5);
+      for (let i = 0; i < candidatePool.length && verifiedItems.length < targetCount; i += 10) {
+        if (verifiedItems.length >= Math.min(5, targetCount) && Date.now() - verifyStartAt > 5500) {
+          break;
+        }
+        const batch = candidatePool.slice(i, i + 10);
         const checks = await Promise.allSettled(
           batch.map(async (item) => {
             const match = await resolveFullAudioMatch({
@@ -1739,6 +2141,7 @@ async function startServer() {
             return {
               ...item,
               durationSec: match.durationSec,
+              directStreamUrl: match.streamUrl,
             };
           }),
         );
@@ -1852,6 +2255,66 @@ async function startServer() {
           yt: ['감성 알앤비 노래', '트렌디 힙합 알앤비'],
           deezer: ['r&b chill', 'korean hip hop'],
         },
+        {
+          test: /팟캐스트|토크|라디오|스토리|podcast|talk|radio/i,
+          yt: ['어쿠스틱 라디오 라이브', '감성 어쿠스틱 인디 노래'],
+          deezer: ['acoustic chill', 'indie folk'],
+        },
+        {
+          test: /행복|기분|미소|경쾌|밝|happy|feel\s*good/i,
+          yt: ['기분 좋아지는 노래', '밝고 경쾌한 케이팝'],
+          deezer: ['happy pop', 'feel good pop'],
+        },
+        {
+          test: /에너지|활력|energy|power|boost/i,
+          yt: ['에너지 충전 신나는 팝송', '파워풀한 팝 록 히트곡'],
+          deezer: ['upbeat rock pop', 'power pop'],
+        },
+        {
+          test: /출퇴근|통근|commute|아침/i,
+          yt: ['출퇴근길 듣기 좋은 노래', '청량한 밴드 노래'],
+          deezer: ['city pop', 'korean indie band'],
+        },
+        {
+          test: /로맨스|설레|달달|사랑|연애|romance|love/i,
+          yt: ['달달한 사랑 노래', '설레는 로맨스 발라드 인디'],
+          deezer: ['romantic ballad', 'sweet love kpop'],
+        },
+        {
+          test: /제이팝|j-?pop|네이팝|일본\s*노래|요아소비|아도|후지이/i,
+          yt: ['인기 J-POP 제이팝 명곡', 'YOASOBI Ado Fujii Kaze hits'],
+          deezer: ['j-pop hits', 'japanese pop rock'],
+        },
+        {
+          test: /펑크\s*록|펑크록|팝\s*펑크|punk/i,
+          yt: ['팝 펑크 록 명곡', 'Green Day Avril Lavigne Paramore hits'],
+          deezer: ['pop punk', 'punk rock classics'],
+        },
+        {
+          test: /펑크|그루브|디스코|funk|groove|disco/i,
+          yt: ['신나는 펑크 디스코 명곡', 'Earth Wind Fire Jamiroquai Daft Punk'],
+          deezer: ['funk disco', 'classic funk groove'],
+        },
+        {
+          test: /(^|\s)팝($|\s|송)|pop\s*hits|빌보드|팝송/i,
+          yt: ['인기 빌보드 팝송 베스트', 'Dua Lipa Bruno Mars The Weeknd hits'],
+          deezer: ['top pop hits', 'global pop'],
+        },
+        {
+          test: /네오\s*소울|neo\s*soul|소울|soul|r&b/i,
+          yt: ['감성 네오 소울 R&B', 'Frank Ocean SZA Daniel Caesar Anderson Paak'],
+          deezer: ['neo soul', 'modern r&b'],
+        },
+        {
+          test: /일렉|edm|하우스|테크노|페스티벌|electronic|house/i,
+          yt: ['페스티벌 EDM 일렉트로닉 명곡', 'Avicii Zedd Calvin Harris Peggy Gou'],
+          deezer: ['electronic dance', 'edm festival'],
+        },
+        {
+          test: /재즈|어쿠스틱|jazz|acoustic/i,
+          yt: ['분위기 있는 재즈 어쿠스틱', 'Chet Baker Laufey Norah Jones'],
+          deezer: ['vocal jazz', 'acoustic chill'],
+        },
       ];
 
       for (const entry of keywordHints) {
@@ -1938,10 +2401,14 @@ async function startServer() {
         }
       }
 
-      // Verify genuine full-length audio streams (>= 75s, NO 30s highlight or synth)
+      // Verify genuine full-length audio streams in parallel batches of 10 (pre-attaching directStreamUrl)
+      const verifyStartAt = Date.now();
       const verifiedItems: FederatedSearchItem[] = [];
-      for (let i = 0; i < candidatePool.length && verifiedItems.length < targetCount; i += 5) {
-        const batch = candidatePool.slice(i, i + 5);
+      for (let i = 0; i < candidatePool.length && verifiedItems.length < targetCount; i += 10) {
+        if (verifiedItems.length >= Math.min(5, targetCount) && Date.now() - verifyStartAt > 5500) {
+          break;
+        }
+        const batch = candidatePool.slice(i, i + 10);
         const checks = await Promise.allSettled(
           batch.map(async (item) => {
             const match = await resolveFullAudioMatch({
@@ -1954,6 +2421,7 @@ async function startServer() {
             return {
               ...item,
               durationSec: match.durationSec,
+              directStreamUrl: match.streamUrl,
             };
           }),
         );
@@ -1968,6 +2436,1312 @@ async function startServer() {
       res.json({items: verifiedItems});
     } catch {
       res.status(500).json({error: '테마 맞춤 플레이리스트 추천 중 오류가 발생했습니다.'});
+    }
+  });
+
+  // Curated Home category track bank (12 categories × 10 genre-accurate songs each)
+  interface HomeSongSeed {
+    title: string;
+    artist: string;
+    album: string;
+    query?: string;
+    preferLive?: boolean;
+  }
+
+  const HOME_CATEGORY_BANK: Record<string, HomeSongSeed[]> = {
+    all: [
+      {title: 'HOME SWEET HOME', artist: 'G-DRAGON (Feat. 태양, 대성)', album: 'HOME SWEET HOME', query: 'G-DRAGON HOME SWEET HOME official audio'},
+      {title: 'like JENNIE', artist: 'JENNIE', album: 'Ruby', query: 'JENNIE like JENNIE official audio'},
+      {title: 'REBEL HEART', artist: 'IVE', album: 'IVE EMPATHY', query: 'IVE REBEL HEART official audio'},
+      {title: 'APT.', artist: '로제 & Bruno Mars', album: 'APT.', query: 'ROSE Bruno Mars APT official audio'},
+      {title: 'Whiplash', artist: 'aespa', album: 'Whiplash'},
+      {title: 'Die With A Smile', artist: 'Lady Gaga & Bruno Mars', album: 'Die With A Smile'},
+      {title: 'HOT', artist: 'LE SSERAFIM', album: 'HOT', query: 'LE SSERAFIM HOT official audio'},
+      {title: '오늘만 I LOVE YOU', artist: 'BOYNEXTDOOR', album: '오늘만 I LOVE YOU', query: 'BOYNEXTDOOR 오늘만 I LOVE YOU official audio'},
+      {title: 'DRIP', artist: 'BABYMONSTER', album: 'DRIP', query: 'BABYMONSTER DRIP official audio'},
+      {title: 'BIRDS OF A FEATHER', artist: 'Billie Eilish', album: 'HIT ME HARD AND SOFT'},
+    ],
+    podcast: [
+      {title: '별 보러 가자', artist: '적재', album: 'FINE', preferLive: true},
+      {title: '폰서트', artist: '10CM', album: '4.0'},
+      {title: '너의 모든 순간', artist: '성시경', album: '별에서 온 그대 OST'},
+      {title: '신호등', artist: '이무진', album: '신호등'},
+      {title: '모든 날, 모든 순간', artist: '폴킴', album: '키스 먼저 할까요? OST'},
+      {title: '어떻게 이별까지 사랑하겠어, 널 사랑하는 거지', artist: 'AKMU', album: '항해'},
+      {title: '주저하는 연인들을 위해', artist: '잔나비', album: '전설'},
+      {title: '가을 아침', artist: '아이유', album: '꽃갈피 둘'},
+      {title: '취중고백', artist: '김민석', album: '취중고백'},
+      {title: '그때 그 아인', artist: '김필', album: '이태원 클라쓰 OST'},
+    ],
+    happy: [
+      {title: '파이팅 해야지', artist: '부석순 (SEVENTEEN)', album: 'SECOND WIND', query: '부석순 파이팅 해야지 audio'},
+      {title: '아주 NICE', artist: '세븐틴 (SEVENTEEN)', album: 'Love&Letter Repackage', query: '세븐틴 아주 NICE audio'},
+      {title: 'HAPPY', artist: 'DAY6', album: 'Fourever'},
+      {title: 'Hype Boy', artist: 'NewJeans', album: 'New Jeans'},
+      {title: '첫 만남은 계획대로 되지 않아', artist: 'TWS', album: 'Sparkling Blue'},
+      {title: 'Happy', artist: 'Pharrell Williams', album: 'G I R L'},
+      {title: 'Dance The Night Away', artist: 'TWICE', album: 'Summer Nights'},
+      {title: 'Blueming', artist: '아이유', album: 'Love poem'},
+      {title: "CAN'T STOP THE FEELING!", artist: 'Justin Timberlake', album: 'Trolls OST'},
+      {title: 'Feel My Rhythm', artist: 'Red Velvet', album: 'The ReVe Festival 2022'},
+    ],
+    workout: [
+      {title: 'ANTIFRAGILE', artist: 'LE SSERAFIM', album: 'ANTIFRAGILE'},
+      {title: 'Believer', artist: 'Imagine Dragons', album: 'Evolve'},
+      {title: 'Armageddon', artist: 'aespa', album: 'Armageddon'},
+      {title: 'Chk Chk Boom', artist: 'Stray Kids', album: 'ATE'},
+      {title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours'},
+      {title: 'Pink Venom', artist: 'BLACKPINK', album: 'BORN PINK'},
+      {title: 'Lose Yourself', artist: 'Eminem', album: '8 Mile OST'},
+      {title: 'BOUNCY (K-HOT CHILLI PEPPERS)', artist: 'ATEEZ', album: 'THE WORLD EP.2'},
+      {title: 'Thunder', artist: 'Imagine Dragons', album: 'Evolve'},
+      {title: 'Stronger', artist: 'Kanye West', album: 'Graduation'},
+    ],
+    energy: [
+      {title: 'Enemy', artist: 'Imagine Dragons & JID', album: 'Arcane OST', query: 'Imagine Dragons Enemy audio'},
+      {title: 'Dynamite', artist: 'BTS', album: 'BE'},
+      {title: 'Welcome to the Show', artist: 'DAY6', album: 'Fourever'},
+      {title: 'Viva La Vida', artist: 'Coldplay', album: 'Viva La Vida'},
+      {title: '해야 (HEYA)', artist: 'IVE', album: 'IVE SWITCH'},
+      {title: 'Centuries', artist: 'Fall Out Boy', album: 'American Beauty'},
+      {title: 'I AM', artist: 'IVE', album: "I've IVE"},
+      {title: 'High Hopes', artist: 'Panic! At The Disco', album: 'Pray for the Wicked'},
+      {title: '불타오르네 (FIRE)', artist: 'BTS', album: '화양연화 Young Forever'},
+      {title: '뱅뱅뱅 (BANG BANG BANG)', artist: 'BIGBANG', album: 'MADE'},
+    ],
+    chill: [
+      {title: 'Square (2017)', artist: '백예린', album: 'Every letter I sent you.'},
+      {title: 'Steal The Show', artist: 'Lauv', album: 'Elemental OST'},
+      {title: 'instagram', artist: 'DEAN', album: 'instagram'},
+      {title: '비도 오고 그래서', artist: '헤이즈', album: '///'},
+      {title: 'Beautiful', artist: 'Crush', album: '도깨비 OST'},
+      {title: 'LIMBO', artist: 'keshi', album: 'GABRIEL'},
+      {title: '여행', artist: '볼빨간사춘기', album: 'Red Diary Page.2'},
+      {title: '양화대교', artist: 'Zion.T', album: '양화대교'},
+      {title: 'Sunday Morning', artist: 'Maroon 5', album: 'Songs About Jane'},
+      {title: 'TOMBOY', artist: '혁오 (HYUKOH)', album: '23'},
+    ],
+    commute: [
+      {title: '예뻤어', artist: 'DAY6', album: 'Every DAY6 February'},
+      {title: '사건의 지평선', artist: '윤하', album: 'END THEORY'},
+      {title: '네온 (NEON)', artist: '유키카', album: '서울여자'},
+      {title: 'Attention', artist: 'NewJeans', album: 'New Jeans'},
+      {title: '옥탑방 (Rooftop)', artist: 'N.Flying', album: 'FLY HIGH PROJECT #2'},
+      {title: '뜨거운 여름밤은 가고 남은 건 볼품없지만', artist: '잔나비', album: 'MONKEY HOTEL'},
+      {title: '보라빛 밤 (pporappippam)', artist: '선미', album: '보라빛 밤'},
+      {title: '2002', artist: 'Anne-Marie', album: 'Speak Your Mind'},
+      {title: 'ETA', artist: 'NewJeans', album: 'Get Up'},
+      {title: '밤양갱', artist: '비비 (BIBI)', album: '밤양갱'},
+    ],
+    focus: [
+      {title: 'River Flows in You', artist: '이루마', album: 'First Love'},
+      {title: 'Summer', artist: 'Joe Hisaishi', album: 'Kikujiro OST'},
+      {title: 'Merry Christmas Mr. Lawrence', artist: 'Ryuichi Sakamoto', album: '1996'},
+      {title: 'Kiss the Rain', artist: '이루마', album: 'From The Yellow Room'},
+      {title: 'Lake Louise', artist: '유키 구라모토', album: 'Lake Misty Blue'},
+      {title: "Comptine d'un autre été", artist: 'Yann Tiersen', album: 'Amélie OST'},
+      {title: 'Nuvole Bianche', artist: 'Ludovico Einaudi', album: 'Una Mattina'},
+      {title: 'Almost Blue', artist: 'Chet Baker', album: "Let's Get Lost"},
+      {title: 'Experience', artist: 'Ludovico Einaudi', album: 'In a Time Lapse'},
+      {title: '인생의 회전목마', artist: 'Joe Hisaishi', album: '하울의 움직이는 성 OST', query: 'Joe Hisaishi Merry Go Round of Life'},
+    ],
+    romance: [
+      {title: '사랑인가 봐', artist: '멜로망스', album: '사내맞선 OST'},
+      {title: '밤편지', artist: '아이유', album: 'Palette'},
+      {title: '두 사람', artist: '성시경', album: '다시 꿈꾸고 싶다'},
+      {title: 'Perfect', artist: 'Ed Sheeran', album: '÷ (Divide)'},
+      {title: '너를 만나', artist: '폴킴', album: '너를 만나'},
+      {title: '그대라는 시', artist: '태연', album: '호텔 델루나 OST'},
+      {title: '고백', artist: '10CM', album: '두 번째 고백'},
+      {title: 'Lover', artist: 'Taylor Swift', album: 'Lover'},
+      {title: '마음을 드려요', artist: '아이유', album: '사랑의 불시착 OST'},
+      {title: 'Everytime', artist: '첸 & 펀치', album: '태양의 후예 OST'},
+    ],
+    sleep: [
+      {title: '자장가 (Lullaby)', artist: '아이유', album: 'Love poem', query: '아이유 자장가 Lullaby audio'},
+      {title: '한숨', artist: '이하이', album: 'SEOULITE'},
+      {title: 'Clair de Lune', artist: 'Claude Debussy', album: 'Suite bergamasque'},
+      {title: 'Winter Bear', artist: 'V', album: 'Winter Bear', query: 'BTS V Winter Bear audio'},
+      {title: '시간과 낙엽', artist: 'AKMU', album: '시간과 낙엽'},
+      {title: 'Bye bye my blue', artist: '백예린', album: 'Bye bye my blue'},
+      {title: '무릎', artist: '아이유', album: 'CHAT-SHIRE'},
+      {title: '감사', artist: '김동률', album: 'Thanks'},
+      {title: 'Gymnopédie No. 1', artist: 'Erik Satie', album: 'Trois Gymnopédies'},
+      {title: '기억을 걷는 시간', artist: '넬 (NELL)', album: 'Separation Anxiety'},
+    ],
+    sad: [
+      {title: '야생화', artist: '박효신', album: '야생화'},
+      {title: '이 바보야', artist: '정승환', album: '목소리'},
+      {title: '그때 헤어지면 돼', artist: '로이킴', album: '그때 헤어지면 돼'},
+      {title: '어디에도', artist: '엠씨더맥스 (M.C the MAX)', album: 'pathos'},
+      {title: 'Someone Like You', artist: 'Adele', album: '21'},
+      {title: '소주 한 잔', artist: '임창정', album: 'BYE'},
+      {title: '보고싶다', artist: '김범수', album: '3rd. 소원'},
+      {title: '총 맞은 것처럼', artist: '백지영', album: 'Sensibility'},
+      {title: '눈, 코, 입', artist: '태양', album: 'RISE'},
+      {title: '좋니', artist: '윤종신', album: 'LISTEN 010'},
+    ],
+    party: [
+      {title: 'Uptown Funk', artist: 'Mark Ronson & Bruno Mars', album: 'Uptown Special'},
+      {title: 'Levitating', artist: 'Dua Lipa', album: 'Future Nostalgia'},
+      {title: '강남스타일', artist: 'PSY', album: '싸이6甲 Part.1'},
+      {title: 'Get Lucky', artist: 'Daft Punk', album: 'Random Access Memories'},
+      {title: 'Summer', artist: 'Calvin Harris', album: 'Motion'},
+      {title: 'Next Level', artist: 'aespa', album: 'Next Level'},
+      {title: '24K Magic', artist: 'Bruno Mars', album: '24K Magic'},
+      {title: 'I Gotta Feeling', artist: 'Black Eyed Peas', album: 'The E.N.D.'},
+      {title: 'Firework', artist: 'Katy Perry', album: 'Teenage Dream'},
+      {title: '뚜두뚜두 (DDU-DU DDU-DU)', artist: 'BLACKPINK', album: 'SQUARE UP'},
+    ],
+    genre_pop: [
+      {title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours'},
+      {title: 'Cruel Summer', artist: 'Taylor Swift', album: 'Lover'},
+      {title: "Don't Start Now", artist: 'Dua Lipa', album: 'Future Nostalgia'},
+      {title: 'Locked out of Heaven', artist: 'Bruno Mars', album: 'Unorthodox Jukebox'},
+      {title: 'As It Was', artist: 'Harry Styles', album: "Harry's House"},
+      {title: 'STAY', artist: 'The Kid LAROI & Justin Bieber', album: 'F*CK LOVE 3'},
+      {title: 'Attention', artist: 'Charlie Puth', album: 'Voicenotes'},
+      {title: 'Shape of You', artist: 'Ed Sheeran', album: '÷ (Divide)'},
+      {title: '7 rings', artist: 'Ariana Grande', album: 'thank u, next'},
+      {title: 'vampire', artist: 'Olivia Rodrigo', album: 'GUTS'},
+    ],
+    genre_jpop: [
+      {title: 'Idol (アイドル)', artist: 'YOASOBI', album: 'THE BOOK 3', query: 'YOASOBI Idol アイドル official'},
+      {title: 'KICK BACK', artist: 'Kenshi Yonezu', album: 'LOST CORNER', query: 'Kenshi Yonezu KICK BACK official'},
+      {title: 'Show (唱)', artist: 'Ado', album: 'Zanmu', query: 'Ado 唱 Show official'},
+      {title: 'Shinunoga E-Wa (死ぬのがいいわ)', artist: 'Fujii Kaze', album: 'HELP EVER HURT NEVER', query: 'Fujii Kaze Shinunoga E-Wa audio'},
+      {title: 'Kaiju no Hanauta (怪獣の花唄)', artist: 'Vaundy', album: 'strobo', query: 'Vaundy 怪獣の花唄 official'},
+      {title: 'Pretender', artist: 'Official HIGE DANdism', album: 'Traveler'},
+      {title: 'Bling-Bang-Bang-Born', artist: 'Creepy Nuts', album: 'Bling-Bang-Bang-Born'},
+      {title: 'NIGHT DANCER', artist: 'imase', album: 'BONKAI'},
+      {title: 'Lilac (ライラック)', artist: 'Mrs. GREEN APPLE', album: 'Lilac', query: 'Mrs GREEN APPLE ライラック Lilac official'},
+      {title: 'Dry Flower (ドライフラワー)', artist: 'Yuuri', album: '壱 (Ichi)', query: '優里 ドライフラワー Yuuri official'},
+    ],
+    genre_vocaloid: [
+      {title: 'Mesmerizer (メズマライザー)', artist: '32ki (feat. 初音ミク · 重音テト)', album: 'Mesmerizer', query: '32ki Mesmerizer メズマライザー 初音ミク'},
+      {title: 'Monitoring (モニタリング)', artist: 'DECO*27 (feat. 初音ミク)', album: 'Monitoring', query: 'DECO*27 Monitoring モニタリング 初音ミク official'},
+      {title: 'Rabbit Hole (ラビットホール)', artist: 'DECO*27 (feat. 初音ミク)', album: 'Rabbit Hole', query: 'DECO*27 ラビットホール Rabbit Hole official'},
+      {title: 'KING', artist: 'Kanaria (feat. GUMI)', album: 'KING', query: 'Kanaria KING Vocaloid official'},
+      {title: 'Senbonzakura (千本桜)', artist: '黒うさP (feat. 初音ミク)', album: '千本桜', query: '千本桜 Senbonzakura 初音ミク official'},
+      {title: 'Tell Your World', artist: 'livetune (feat. 初音ミク)', album: 'Re:Dial', query: 'livetune Tell Your World Hatsune Miku'},
+      {title: 'God-ish (神っぽいな)', artist: 'PinocchioP (feat. 初音ミク)', album: 'META', query: 'PinocchioP 神っぽいな God-ish official'},
+      {title: 'Aishite Aishite Aishite (愛して愛して愛して)', artist: 'Kikuo (feat. 初音ミク)', album: 'きくおミク3', query: 'Kikuo 愛して愛して愛して Aishite'},
+      {title: 'Charles (シャルル)', artist: 'バルーン (Balloon)', album: 'corridor', query: 'バルーン シャルル Charles Vocaloid'},
+      {title: 'Unknown Mother-Goose (アンノウン・マザーグース)', artist: 'wowaka (feat. 初音ミク)', album: 'アンノウン・マザーグース', query: 'wowaka アンノウン・マザーグース Unknown Mother-Goose'},
+    ],
+    genre_punk: [
+      {title: 'American Idiot', artist: 'Green Day', album: 'American Idiot'},
+      {title: 'All the Small Things', artist: 'blink-182', album: 'Enema of the State'},
+      {title: 'Sk8er Boi', artist: 'Avril Lavigne', album: 'Let Go'},
+      {title: 'Welcome to the Black Parade', artist: 'My Chemical Romance', album: 'The Black Parade'},
+      {title: 'Misery Business', artist: 'Paramore', album: 'RIOT!'},
+      {title: 'In Too Deep', artist: 'Sum 41', album: 'All Killer No Filler'},
+      {title: "The Kids Aren't Alright", artist: 'The Offspring', album: 'Americana'},
+      {title: "Sugar, We're Goin Down", artist: 'Fall Out Boy', album: 'From Under the Cork Tree'},
+      {title: 'The Beginning', artist: 'ONE OK ROCK', album: '人生×僕='},
+      {title: 'Smells Like Teen Spirit', artist: 'Nirvana', album: 'Nevermind'},
+    ],
+    genre_funk: [
+      {title: 'September', artist: 'Earth, Wind & Fire', album: 'The Best of Earth, Wind & Fire'},
+      {title: 'Superstition', artist: 'Stevie Wonder', album: 'Talking Book'},
+      {title: 'Virtual Insanity', artist: 'Jamiroquai', album: 'Travelling Without Moving'},
+      {title: 'Get Lucky', artist: 'Daft Punk & Pharrell Williams', album: 'Random Access Memories'},
+      {title: 'Treasure', artist: 'Bruno Mars', album: 'Unorthodox Jukebox'},
+      {title: 'Le Freak', artist: 'CHIC', album: "C'est Chic"},
+      {title: "Don't Stop 'Til You Get Enough", artist: 'Michael Jackson', album: 'Off the Wall'},
+      {title: 'Leave The Door Open', artist: 'Silk Sonic', album: 'An Evening with Silk Sonic'},
+      {title: 'Tieduprightnow', artist: 'Parcels', album: 'Parcels'},
+      {title: 'Celebration', artist: 'Kool & The Gang', album: 'Celebrate!'},
+    ],
+    genre_kpop: [
+      {title: 'Super Shy', artist: 'NewJeans', album: 'Get Up'},
+      {title: 'Supernova', artist: 'aespa', album: 'Armageddon'},
+      {title: 'LOVE DIVE', artist: 'IVE', album: 'LOVE DIVE'},
+      {title: 'Dynamite', artist: 'BTS', album: 'BE'},
+      {title: '손오공 (Super)', artist: '세븐틴 (SEVENTEEN)', album: 'FML'},
+      {title: 'Pink Venom', artist: 'BLACKPINK', album: 'BORN PINK'},
+      {title: 'ANTIFRAGILE', artist: 'LE SSERAFIM', album: 'ANTIFRAGILE'},
+      {title: '예뻤어 (You Were Beautiful)', artist: 'DAY6', album: 'SUNRISE'},
+      {title: 'Love wins all', artist: '아이유', album: 'The Winning'},
+      {title: '특 (S-Class)', artist: 'Stray Kids', album: '★★★★★ (5-STAR)'},
+    ],
+    genre_hiphop: [
+      {title: 'Not Like Us', artist: 'Kendrick Lamar', album: 'Not Like Us'},
+      {title: 'SICKO MODE', artist: 'Travis Scott', album: 'ASTROWORLD'},
+      {title: "God's Plan", artist: 'Drake', album: 'Scorpion'},
+      {title: '몸매 (MOMMAE)', artist: '박재범 (Jay Park)', album: 'WORLDWIDE'},
+      {title: '아무노래', artist: '지코 (ZICO)', album: '아무노래'},
+      {title: 'Martini Blue', artist: 'DPR LIVE', album: 'Her'},
+      {title: 'Nerdy Love', artist: 'pH-1 (Feat. 백예린)', album: 'Nerdy Love'},
+      {title: 'Lose Yourself', artist: 'Eminem', album: '8 Mile'},
+      {title: 'Sunflower', artist: 'Post Malone & Swae Lee', album: 'Spider-Man: Into the Spider-Verse'},
+      {title: 'METEOR', artist: '창모 (CHANGMO)', album: 'Boyhood'},
+    ],
+    genre_rnb: [
+      {title: 'Pink + White', artist: 'Frank Ocean', album: 'Blonde'},
+      {title: 'Kill Bill', artist: 'SZA', album: 'SOS'},
+      {title: 'Best Part', artist: 'Daniel Caesar & H.E.R.', album: 'Freudian'},
+      {title: 'Come Down', artist: 'Anderson .Paak', album: 'Malibu'},
+      {title: 'D (Half Moon)', artist: 'DEAN', album: '130 mood : TRBL'},
+      {title: 'SOFA', artist: '크러쉬 (Crush)', album: 'SOFA'},
+      {title: 'Square (2017)', artist: '백예린', album: 'Every letter I sent you.'},
+      {title: '와르르 ♥', artist: 'Colde (콜드)', album: 'Love Part 1'},
+      {title: 'Them Changes', artist: 'Thundercat', album: 'Drunk'},
+      {title: 'Focus', artist: 'H.E.R.', album: 'H.E.R.'},
+    ],
+    genre_citypop: [
+      {title: 'Plastic Love', artist: 'Mariya Takeuchi', album: 'VARIETY', query: 'Mariya Takeuchi Plastic Love'},
+      {title: 'Stay With Me (真夜中のドア)', artist: 'Miki Matsubara', album: 'Pocket Park', query: 'Miki Matsubara Stay With Me'},
+      {title: 'Ride On Time', artist: 'Tatsuro Yamashita', album: 'RIDE ON TIME'},
+      {title: 'Remember Summer Days', artist: 'Anri', album: 'TIMELY!!'},
+      {title: '네온 (NEON)', artist: '유키카 (YUKIKA)', album: '서울여자'},
+      {title: 'Popo (How deep is our love?)', artist: '백예린', album: 'Every letter I sent you.'},
+      {title: 'Telephone Number', artist: 'Junko Ohashi', album: 'Magical'},
+      {title: '드라이브', artist: '김현철', album: '1집'},
+      {title: 'With The Star', artist: 'Bronze', album: 'East Shore'},
+      {title: '1호선', artist: '레인보우 노트 (Rainbow Note)', album: '1호선'},
+    ],
+    genre_edm: [
+      {title: 'Wake Me Up', artist: 'Avicii', album: 'True'},
+      {title: 'Clarity', artist: 'Zedd & Foxes', album: 'Clarity'},
+      {title: 'Summer', artist: 'Calvin Harris', album: 'Motion'},
+      {title: 'Animals', artist: 'Martin Garrix', album: 'Animals'},
+      {title: 'Titanium', artist: 'David Guetta & Sia', album: 'Nothing but the Beat'},
+      {title: 'Closer', artist: 'The Chainsmokers & Halsey', album: 'Collage'},
+      {title: 'Faded', artist: 'Alan Walker', album: 'Different World'},
+      {title: 'Happier', artist: 'Marshmello & Bastille', album: 'Happier'},
+      {title: 'Delilah (pull me out of this)', artist: 'Fred again..', album: 'Actual Life 3'},
+      {title: '(It Goes Like) Nanana', artist: 'Peggy Gou', album: 'I Hear You'},
+    ],
+    genre_jazz: [
+      {title: 'Almost Blue', artist: 'Chet Baker', album: 'Let’s Get Lost'},
+      {title: 'Fly Me to the Moon', artist: 'Frank Sinatra', album: 'It Might as Well Be Swing'},
+      {title: "Don't Know Why", artist: 'Norah Jones', album: 'Come Away with Me'},
+      {title: 'From The Start', artist: 'Laufey', album: 'Bewitched'},
+      {title: 'Waltz for Debby', artist: 'Bill Evans Trio', album: 'Waltz for Debby'},
+      {title: 'Blue in Green', artist: 'Miles Davis', album: 'Kind of Blue'},
+      {title: 'Slow Dancing in a Burning Room', artist: 'John Mayer', album: 'Continuum'},
+      {title: 'Put Your Records On', artist: 'Corinne Bailey Rae', album: 'Corinne Bailey Rae'},
+      {title: 'Make Up', artist: '샘김 (Sam Kim)', album: 'Sun And Moon'},
+      {title: '별 보러 가자', artist: '적재', album: 'FINE'},
+    ],
+  };
+
+  const HOME_MOOD_ORDER = [
+    'latest',
+    'podcast',
+    'happy',
+    'workout',
+    'energy',
+    'chill',
+    'commute',
+    'focus',
+    'romance',
+    'sleep',
+    'sad',
+    'party',
+  ];
+
+  const HOME_GENRE_ORDER = [
+    'genre_pop',
+    'genre_jpop',
+    'genre_vocaloid',
+    'genre_punk',
+    'genre_funk',
+    'genre_kpop',
+    'genre_hiphop',
+    'genre_rnb',
+    'genre_citypop',
+    'genre_edm',
+    'genre_jazz',
+  ];
+
+  const HOME_COMBO_BANK: Record<string, HomeSongSeed[]> = {
+    happy__genre_vocaloid: [
+      {title: 'Tell Your World', artist: 'livetune (feat. 初音ミク)', album: 'Re:Dial', query: 'livetune Tell Your World Hatsune Miku'},
+      {title: 'Happy Synthesizer (ハッピーシンセサイザ)', artist: 'EasyPop (feat. 巡音ルカ · GUMI)', album: 'Happy Synthesizer', query: 'EasyPop ハッピーシンセサイザ Vocaloid'},
+      {title: 'Sweet Magic (スイートマジック)', artist: 'Junky (feat. 鏡音リン)', album: 'Sweet Magic', query: 'Junky スイートマジック Sweet Magic'},
+      {title: 'M@GICAL☆CURE! LOVE ♥ SHOT!', artist: 'SAWTOWNE (feat. Hatsune Miku)', album: 'MIKU EXPO', query: 'SAWTOWNE MAGICAL CURE LOVE SHOT Hatsune Miku'},
+      {title: 'Positive Dance Time (ポジティブ☆ダンスタイム)', artist: 'Kinoshita (feat. 音街ウナ · 鏡音リン)', album: 'Positive Dance Time', query: 'キノシタ ポジティブ ダンスタイム'},
+      {title: '39 Music! (39みゅーじっく!)', artist: 'MikitoP (feat. 初音ミク)', album: 'Magical Mirai 2016', query: 'みきとP 39みゅーじっく 初音ミク'},
+      {title: 'AgeAge Again (アゲアゲアゲイン)', artist: 'Mitchie M (feat. 初音ミク)', album: 'グレイテスト・アイドル', query: 'Mitchie M アゲアゲアゲイン 初音ミク'},
+      {title: 'Drop Pop Candy', artist: 'Giga & Reol (feat. 鏡音リン · 巡音ルカ)', album: 'Drop Pop Candy', query: 'Giga Reol Drop Pop Candy Vocaloid'},
+      {title: 'Vampire (ヴァンパイア)', artist: 'DECO*27 (feat. 初音ミク)', album: 'MANNEQUIN', query: 'DECO*27 ヴァンパイア Vampire 初音ミク'},
+      {title: 'Gunjou Sanka (群青讃歌)', artist: 'Eve (feat. 初音ミク)', album: 'Project SEKAI', query: 'Eve 群青讃歌 初音ミク'},
+    ],
+    sad__genre_vocaloid: [
+      {title: 'Charles (シャルル)', artist: 'バルーン (Balloon)', album: 'corridor', query: 'バルーン シャルル Charles Vocaloid'},
+      {title: 'Rolling Girl (ローリンガール)', artist: 'wowaka (feat. 初音ミク)', album: 'UNHAPPY REFRAIN', query: 'wowaka ローリンガール Rolling Girl'},
+      {title: 'Deep Sea Girl (深海少女)', artist: 'Yuuyu (feat. 初音ミク)', album: '深海少女', query: 'ゆうゆ 深海少女 Deep Sea Girl 初音ミク'},
+      {title: 'Lagtrain (ラグトレイン)', artist: 'inabakumori (feat. 歌愛ユキ)', album: 'Anticyclone', query: '稲葉曇 ラグトレイン Lagtrain'},
+      {title: 'Kyukurarin (きゅうくらりん)', artist: 'iyowa (feat. 可不)', album: 'わたしのヘリテージ', query: 'いよわ きゅうくらりん Kyukurarin'},
+      {title: 'Calc.', artist: 'JimmyThumb-P (feat. 初音ミク)', album: 'Reboot', query: 'ジミーサムP Calc 初音ミク'},
+      {title: 'From Y to Y', artist: 'JimmyThumb-P (feat. 初音ミク)', album: 'Toy Box', query: 'ジミーサムP From Y to Y 初音ミク'},
+      {title: 'Meltdown (炉心融解)', artist: 'iroha(sasaki) (feat. 鏡音リン)', album: '炉心融解', query: 'iroha 炉心融解 Meltdown 鏡音リン'},
+      {title: 'Shoujo Rei (少女レイ)', artist: 'MikitoP (feat. 初音ミク)', album: 'DAISAN', query: 'みきとP 少女レイ Shoujo Rei'},
+      {title: 'Kokoro (ココロ)', artist: 'Toraboruta (feat. 鏡音リン)', album: 'ココロ', query: 'トラボルタ ココロ 鏡音リン'},
+    ],
+    workout__genre_vocaloid: [
+      {title: 'Ghost Rule (ゴーストルール)', artist: 'DECO*27 (feat. 初音ミク)', album: 'GHOST', query: 'DECO*27 ゴーストルール Ghost Rule'},
+      {title: 'Hibana (ヒバナ)', artist: 'DECO*27 (feat. 初音ミク)', album: 'アンドロイドガール', query: 'DECO*27 ヒバナ Hibana 初音ミク'},
+      {title: 'BRING IT ON (劣等上等)', artist: 'Giga (feat. 鏡音リン・レン)', album: '劣等上等', query: 'Giga 劣等上等 BRING IT ON Vocaloid'},
+      {title: 'Roki (ロキ)', artist: 'MikitoP (feat. 鏡音リン)', album: 'ロキ', query: 'みきとP ロキ Roki Vocaloid'},
+      {title: 'Senbonzakura (千本桜)', artist: '黒うさP (feat. 初音ミク)', album: '千本桜', query: '千本桜 Senbonzakura 初音ミク official'},
+      {title: 'Teo (テオ)', artist: 'Omoi (feat. 初音ミク)', album: 'ファーストワルツ', query: 'Omoi テオ Teo 初音ミク'},
+      {title: 'KING', artist: 'Kanaria (feat. GUMI)', album: 'KING', query: 'Kanaria KING Vocaloid official'},
+      {title: 'Identity (アイデンティティ)', artist: 'Kanaria (feat. 初音ミク · GUMI)', album: 'Identity', query: 'Kanaria アイデンティティ Identity'},
+      {title: 'Alien Alien (エイリアンエイリアン)', artist: 'Nayutalien (feat. 初音ミク)', album: 'ナユタン星からの物体Y', query: 'ナユタン星人 エイリアンエイリアン 初音ミク'},
+      {title: 'World Is Mine (ワールドイズマイン)', artist: 'supercell (feat. 初音ミク)', album: 'supercell', query: 'supercell World is Mine Hatsune Miku'},
+    ],
+    happy__genre_jpop: [
+      {title: 'ダンスホール (Dance Hall)', artist: 'Mrs. GREEN APPLE', album: 'ANTENNA', query: 'Mrs GREEN APPLE ダンスホール official'},
+      {title: 'きらり (Kirari)', artist: 'Fujii Kaze', album: 'LOVE ALL SERVE ALL', query: 'Fujii Kaze Kirari きらり official'},
+      {title: 'ミックスナッツ (Mixed Nuts)', artist: 'Official HIGE DANdism', album: 'Editorial', query: 'Official HIGE DANdism Mixed Nuts official'},
+      {title: '祝福 (The Blessing)', artist: 'YOASOBI', album: 'THE BOOK 3', query: 'YOASOBI 祝福 official'},
+      {title: 'Habit', artist: 'SEKAI NO OWARI', album: 'Nautilus'},
+      {title: 'POP SONG', artist: 'Kenshi Yonezu', album: 'LOST CORNER'},
+      {title: 'CHE.R.RY', artist: 'YUI', album: 'CAN’T BUY MY LOVE'},
+      {title: 'ライラック (Lilac)', artist: 'Mrs. GREEN APPLE', album: 'Lilac', query: 'Mrs GREEN APPLE ライラック official'},
+      {title: 'NIGHT DANCER', artist: 'imase', album: 'BONKAI'},
+      {title: '恋 (Koi)', artist: 'Gen Hoshino (星野源)', album: 'POP VIRUS', query: '星野源 恋 Gen Hoshino official'},
+    ],
+    sad__genre_jpop: [
+      {title: 'Lemon', artist: 'Kenshi Yonezu', album: 'STRAY SHEEP'},
+      {title: 'ドライフラワー (Dry Flower)', artist: 'Yuuri', album: '壱 (Ichi)', query: '優里 ドライフラワー official'},
+      {title: 'First Love', artist: 'Hikaru Utada', album: 'First Love'},
+      {title: 'カタオモイ (Kataomoi)', artist: 'Aimer', album: 'daydream', query: 'Aimer カタオモイ official'},
+      {title: 'Pretender', artist: 'Official HIGE DANdism', album: 'Traveler'},
+      {title: '満ちてゆく (Michi Teyu Ku)', artist: 'Fujii Kaze', album: '満ちてゆく', query: 'Fujii Kaze 満ちてゆく official'},
+      {title: 'ベテルギウス (Betelgeuse)', artist: 'Yuuri', album: '壱 (Ichi)', query: '優里 ベテルギウス official'},
+      {title: 'なんでもないや (Nandemonaiya)', artist: 'RADWIMPS', album: 'Your Name.'},
+      {title: 'マリーゴールド (Marigold)', artist: 'Aimyon', album: '瞬間的シックスセンス'},
+      {title: '水平線 (Suiheisen)', artist: 'back number', album: 'ユーモア', query: 'back number 水平線 official'},
+    ],
+    workout__genre_jpop: [
+      {title: 'KICK BACK', artist: 'Kenshi Yonezu', album: 'LOST CORNER'},
+      {title: '紅蓮華 (Gurenge)', artist: 'LiSA', album: 'LEO-NiNE', query: 'LiSA 紅蓮華 Gurenge official'},
+      {title: '唱 (Show)', artist: 'Ado', album: 'Zanmu', query: 'Ado 唱 Show official'},
+      {title: 'Bling-Bang-Bang-Born', artist: 'Creepy Nuts', album: 'Bling-Bang-Bang-Born'},
+      {title: 'アイドル (Idol)', artist: 'YOASOBI', album: 'THE BOOK 3', query: 'YOASOBI Idol アイドル official'},
+      {title: '新時代 (New Genesis)', artist: 'Ado', album: 'ウタの歌', query: 'Ado 新時代 New Genesis official'},
+      {title: '廻廻奇譚 (Kaikai Kitan)', artist: 'Eve', album: '廻人', query: 'Eve 廻廻奇譚 official'},
+      {title: 'シルエット (Silhouette)', artist: 'KANA-BOON', album: 'TIME'},
+      {title: 'インフェルノ (Inferno)', artist: 'Mrs. GREEN APPLE', album: 'Attitude', query: 'Mrs GREEN APPLE インフェルノ official'},
+      {title: 'ピースサイン (Peace Sign)', artist: 'Kenshi Yonezu', album: 'BOOTLEG'},
+    ],
+    chill__genre_jpop: [
+      {title: '死ぬのがいいわ (Shinunoga E-Wa)', artist: 'Fujii Kaze', album: 'HELP EVER HURT NEVER'},
+      {title: '怪獣の花唄', artist: 'Vaundy', album: 'strobo'},
+      {title: '踊り子 (Odoriko)', artist: 'Vaundy', album: 'replica', query: 'Vaundy 踊り子 official'},
+      {title: 'ガーデン (Garden)', artist: 'Fujii Kaze', album: 'LOVE ALL SERVE ALL'},
+      {title: 'なんでもないよ、(Nandemonaiyo)', artist: 'Macaroni Empitsu', album: 'ハッピーエンドへの期待は'},
+      {title: 'ハルノヒ (Harunohi)', artist: 'Aimyon', album: 'おいしいパスタがあると聞いて'},
+      {title: '点描の唄 (Tenbyou no Uta)', artist: 'Mrs. GREEN APPLE', album: '青と夏'},
+      {title: '白日 (Hakujitsu)', artist: 'King Gnu', album: 'CEREMONY'},
+      {title: 'W / X / Y', artist: 'Tani Yuuki', album: 'Memories'},
+      {title: '打上花火 (Uchiage Hanabi)', artist: 'DAOKO × Kenshi Yonezu', album: 'THANK YOU BLUE'},
+    ],
+    sleep__genre_jpop: [
+      {title: '満ちてゆく (Michi Teyu Ku)', artist: 'Fujii Kaze', album: '満ちてゆく'},
+      {title: '115万キロのフィルム', artist: 'Official HIGE DANdism', album: 'エスカパレード'},
+      {title: 'クリスマスソング', artist: 'back number', album: 'シャンデリア'},
+      {title: 'ひまわりの約束', artist: 'Motohiro Hata', album: '青の光景'},
+      {title: '奏 (Kanade)', artist: 'Sukima Switch', album: '夏雲ノイズ'},
+      {title: 'やさしさで溢れるように', artist: 'JUJU', album: 'What’s Love?'},
+      {title: 'Lemon', artist: 'Kenshi Yonezu', album: 'STRAY SHEEP'},
+      {title: 'One Last Kiss', artist: 'Hikaru Utada', album: 'BADモード'},
+      {title: 'さくら (Sakura)', artist: 'Naotaro Moriyama', album: '新たな世界へ'},
+      {title: '366日', artist: 'HY', album: 'HeartY'},
+    ],
+    romance__genre_jpop: [
+      {title: 'I LOVE...', artist: 'Official HIGE DANdism', album: 'Editorial'},
+      {title: 'Subtitle', artist: 'Official HIGE DANdism', album: 'Rejoice'},
+      {title: 'First Love', artist: 'Hikaru Utada', album: 'First Love'},
+      {title: '高嶺の花子さん', artist: 'back number', album: 'ラブストーリー'},
+      {title: 'マリーゴールド', artist: 'Aimyon', album: '瞬間的シックスセンス'},
+      {title: '愛を伝えたいだとか', artist: 'Aimyon', album: '青春のエキサイトメント'},
+      {title: '花束のかわりにメロディーを', artist: 'Shota Shimizu', album: 'PROUD'},
+      {title: '点描の唄', artist: 'Mrs. GREEN APPLE & 井上苑子', album: '青と夏'},
+      {title: 'チェリー', artist: 'Spitz', album: 'インディゴ地平線'},
+      {title: '恋 (Koi)', artist: 'Gen Hoshino', album: 'POP VIRUS'},
+    ],
+    happy__genre_pop: [
+      {title: 'Happy', artist: 'Pharrell Williams', album: 'G I R L'},
+      {title: "Can't Stop the Feeling!", artist: 'Justin Timberlake', album: 'Trolls'},
+      {title: 'Levitating', artist: 'Dua Lipa', album: 'Future Nostalgia'},
+      {title: 'Uptown Funk', artist: 'Mark Ronson & Bruno Mars', album: 'Uptown Special'},
+      {title: 'Shake It Off', artist: 'Taylor Swift', album: '1989'},
+      {title: 'Walking On Sunshine', artist: 'Katrina & The Waves', album: 'Katrina & The Waves'},
+      {title: 'Sunroof', artist: 'Nicky Youre & dazy', album: 'Good Times Go'},
+      {title: 'Treasure', artist: 'Bruno Mars', album: 'Unorthodox Jukebox'},
+      {title: 'Firework', artist: 'Katy Perry', album: 'Teenage Dream'},
+      {title: 'Sunday Best', artist: 'Surfaces', album: 'Where the Light Is'},
+    ],
+    sad__genre_pop: [
+      {title: 'Someone Like You', artist: 'Adele', album: '21'},
+      {title: 'Someone You Loved', artist: 'Lewis Capaldi', album: 'Divinely Uninspired to a Hellish Extent'},
+      {title: "when the party's over", artist: 'Billie Eilish', album: 'WHEN WE ALL FALL ASLEEP'},
+      {title: 'Stay With Me', artist: 'Sam Smith', album: 'In the Lonely Hour'},
+      {title: 'Fix You', artist: 'Coldplay', album: 'X&Y'},
+      {title: 'All I Want', artist: 'Kodaline', album: 'In a Perfect World'},
+      {title: 'drivers license', artist: 'Olivia Rodrigo', album: 'SOUR'},
+      {title: 'Easy On Me', artist: 'Adele', album: '30'},
+      {title: 'Glimpse of Us', artist: 'Joji', album: 'SMITHEREENS'},
+      {title: '7 Years', artist: 'Lukas Graham', album: 'Lukas Graham'},
+    ],
+    workout__genre_pop: [
+      {title: 'Physical', artist: 'Dua Lipa', album: 'Future Nostalgia'},
+      {title: 'Believer', artist: 'Imagine Dragons', album: 'Evolve'},
+      {title: 'Blinding Lights', artist: 'The Weeknd', album: 'After Hours'},
+      {title: 'Stronger (What Doesn’t Kill You)', artist: 'Kelly Clarkson', album: 'Stronger'},
+      {title: 'Roar', artist: 'Katy Perry', album: 'PRISM'},
+      {title: 'Thunder', artist: 'Imagine Dragons', album: 'Evolve'},
+      {title: 'Titanium', artist: 'David Guetta & Sia', album: 'Nothing but the Beat'},
+      {title: 'Runaway (U & I)', artist: 'Galantis', album: 'Pharmacy'},
+      {title: 'Dance Monkey', artist: 'Tones And I', album: 'The Kids Are Coming'},
+      {title: 'Cruel Summer', artist: 'Taylor Swift', album: 'Lover'},
+    ],
+    happy__genre_kpop: [
+      {title: '파이팅 해야지 (Fighting)', artist: '부석순 (SEVENTEEN)', album: 'SECOND WIND'},
+      {title: 'VERY NICE (아주 NICE)', artist: '세븐틴 (SEVENTEEN)', album: 'Love & Letter'},
+      {title: 'Super Shy', artist: 'NewJeans', album: 'Get Up'},
+      {title: 'Dynamite', artist: 'BTS', album: 'BE'},
+      {title: 'After LIKE', artist: 'IVE', album: 'After LIKE'},
+      {title: 'ASAP', artist: 'STAYC', album: 'STAYDOM'},
+      {title: 'What is Love?', artist: 'TWICE', album: 'What is Love?'},
+      {title: 'HAPPY', artist: 'DAY6', album: 'Fourever'},
+      {title: 'Dolphin', artist: '오마이걸 (OH MY GIRL)', album: 'NONSTOP'},
+      {title: '고민중독 (T.B.H)', artist: 'QWER', album: 'MANITO'},
+    ],
+    sad__genre_kpop: [
+      {title: 'Love wins all', artist: '아이유', album: 'The Winning'},
+      {title: '밤편지 (Through the Night)', artist: '아이유', album: 'Palette'},
+      {title: '어떻게 이별까지 사랑하겠어, 널 사랑하는 거지', artist: 'AKMU', album: '항해'},
+      {title: '눈, 코, 입 (Eyes, Nose, Lips)', artist: '태양 (TAEYANG)', album: 'RISE'},
+      {title: '봄날 (Spring Day)', artist: 'BTS', album: 'YOU NEVER WALK ALONE'},
+      {title: '예뻤어 (You Were Beautiful)', artist: 'DAY6', album: 'SUNRISE'},
+      {title: 'Ditto', artist: 'NewJeans', album: 'OMG'},
+      {title: 'Fine', artist: '태연 (TAEYEON)', album: 'My Voice'},
+      {title: '그리워하다 (Missing You)', artist: '비투비 (BTOB)', album: 'Brother Act.'},
+      {title: '한 페이지가 될 수 있게', artist: 'DAY6', album: 'The Book of Us : Gravity'},
+    ],
+    happy__genre_funk: [
+      {title: 'September', artist: 'Earth, Wind & Fire', album: 'The Best of Earth, Wind & Fire'},
+      {title: 'Treasure', artist: 'Bruno Mars', album: 'Unorthodox Jukebox'},
+      {title: 'Get Lucky', artist: 'Daft Punk & Pharrell Williams', album: 'Random Access Memories'},
+      {title: 'Celebration', artist: 'Kool & The Gang', album: 'Celebrate!'},
+      {title: 'Sir Duke', artist: 'Stevie Wonder', album: 'Songs in the Key of Life'},
+      {title: 'Le Freak', artist: 'CHIC', album: "C'est Chic"},
+      {title: 'Signed, Sealed, Delivered (I’m Yours)', artist: 'Stevie Wonder', album: 'Signed, Sealed & Delivered'},
+      {title: '24K Magic', artist: 'Bruno Mars', album: '24K Magic'},
+      {title: 'Cosmic Girl', artist: 'Jamiroquai', album: 'Travelling Without Moving'},
+      {title: 'Boogie Wonderland', artist: 'Earth, Wind & Fire', album: 'I Am'},
+    ],
+    workout__genre_punk: [
+      {title: 'American Idiot', artist: 'Green Day', album: 'American Idiot'},
+      {title: 'The Middle', artist: 'Jimmy Eat World', album: 'Bleed American'},
+      {title: 'Misery Business', artist: 'Paramore', album: 'RIOT!'},
+      {title: 'All the Small Things', artist: 'blink-182', album: 'Enema of the State'},
+      {title: 'Sk8er Boi', artist: 'Avril Lavigne', album: 'Let Go'},
+      {title: 'My Songs Know What You Did In The Dark', artist: 'Fall Out Boy', album: 'Save Rock and Roll'},
+      {title: 'The Beginning', artist: 'ONE OK ROCK', album: '人生×僕='},
+      {title: "The Kids Aren't Alright", artist: 'The Offspring', album: 'Americana'},
+      {title: 'Basket Case', artist: 'Green Day', album: 'Dookie'},
+      {title: 'Fat Lip', artist: 'Sum 41', album: 'All Killer No Filler'},
+    ],
+  };
+
+  const MOOD_QUERY_MAP: Record<string, {ko: string; en: string}> = {
+    latest: {ko: '최신 인기 신곡 2025 2026', en: 'new 2025 2026 latest trending'},
+    podcast: {ko: '어쿠스틱 토크 라디오 라이브', en: 'acoustic live session chill talk'},
+    happy: {ko: '기분 좋아지는 신나는 밝은', en: 'happy upbeat feel good cheerful'},
+    workout: {ko: '운동 신나는 강한 비트', en: 'workout gym high energy fast'},
+    energy: {ko: '에너지 충전 텐션업 파워', en: 'energetic hype anthem uplifting'},
+    chill: {ko: '휴식 잔잔한 감성 편안한', en: 'chill relax mellow laid back'},
+    commute: {ko: '출퇴근길 드라이브 청량한', en: 'morning drive upbeat breezy'},
+    focus: {ko: '집중 공부 작업 잔잔한', en: 'focus study instrumental calm'},
+    romance: {ko: '로맨스 달달한 설레는 사랑', en: 'romantic love sweet dreamy'},
+    sleep: {ko: '잠자기 수면 자장가 잔잔한', en: 'sleep calm soft peaceful lullaby'},
+    sad: {ko: '슬픔 감성 이별 발라드', en: 'sad emotional heartbreak melancholic'},
+    party: {ko: '파티 댄스 신나는 페스티벌', en: 'party dance club anthem'},
+  };
+
+  const GENRE_QUERY_MAP: Record<string, {ko: string; en: string}> = {
+    genre_pop: {ko: '팝송', en: 'pop'},
+    genre_jpop: {ko: '제이팝 일본노래', en: 'j-pop japanese'},
+    genre_vocaloid: {ko: '보컬로이드 하츠네 미쿠', en: 'vocaloid hatsune miku deco27'},
+    genre_punk: {ko: '펑크 록 밴드', en: 'pop punk rock'},
+    genre_funk: {ko: '펑크 그루브 디스코', en: 'funk disco groove'},
+    genre_kpop: {ko: '케이팝', en: 'k-pop korean'},
+    genre_hiphop: {ko: '힙합 랩', en: 'hip hop rap'},
+    genre_rnb: {ko: '알앤비 네오소울', en: 'r&b neo soul'},
+    genre_citypop: {ko: '시티팝 레트로', en: 'city pop retro'},
+    genre_edm: {ko: '일렉트로닉 EDM 하우스', en: 'edm electronic house'},
+    genre_jazz: {ko: '재즈 어쿠스틱', en: 'vocal jazz acoustic'},
+  };
+
+  const BROADCAST_TITLE_RE =
+    /스케치북|불후의 명곡|뮤직뱅크|인기가요|엠카운트다운|음악중심|더 쇼|KBS|SBS|MBC|Mnet|방송|teaser|티저/i;
+
+  const HOME_CACHE_FILE = path.join(os.tmpdir(), 'sona-home-category-cache-v5.json');
+  const HOME_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const RECENT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+  const homeCategoryCache = new Map<string, {items: FederatedSearchItem[]; expiresAt: number}>();
+  const homeCategoryInFlight = new Map<string, Promise<FederatedSearchItem[]>>();
+  let cachePersistTimer: NodeJS.Timeout | null = null;
+
+  function schedulePersistHomeCache(): void {
+    if (cachePersistTimer) return;
+    cachePersistTimer = setTimeout(() => {
+      cachePersistTimer = null;
+      const serialized: Record<string, {items: FederatedSearchItem[]; expiresAt: number}> = {};
+      const now = Date.now();
+      for (const [k, v] of homeCategoryCache.entries()) {
+        if (v.expiresAt > now && v.items.length > 0) {
+          serialized[k] = v;
+        }
+      }
+      void fs.writeFile(HOME_CACHE_FILE, JSON.stringify(serialized), 'utf8').catch(() => {});
+    }, 1200);
+  }
+
+  async function loadPersistedHomeCache(): Promise<void> {
+    try {
+      const raw = await fs.readFile(HOME_CACHE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Record<
+        string,
+        {items?: FederatedSearchItem[]; expiresAt?: number}
+      >;
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(parsed)) {
+        const isLatestBucket = key === 'latest' || key.startsWith('latest__');
+        if (
+          (key === 'latest' || HOME_CATEGORY_BANK[key] || HOME_COMBO_BANK[key] || key.includes('__')) &&
+          Array.isArray(entry?.items) &&
+          entry.items.length > 0 &&
+          typeof entry.expiresAt === 'number' &&
+          entry.expiresAt > now
+        ) {
+          const validItems = isLatestBucket
+            ? entry.items.filter(
+                (it) => typeof it.publishedAgeDays === 'number' && it.publishedAgeDays < 60,
+              )
+            : entry.items;
+          if (validItems.length > 0) {
+            homeCategoryCache.set(key, {items: validItems, expiresAt: entry.expiresAt});
+          }
+        }
+      }
+    } catch {
+      // ignore missing or corrupt cache file
+    }
+  }
+
+  async function resolveHomeSeedTrack(
+    seed: HomeSongSeed,
+    categoryId: string,
+    index: number,
+  ): Promise<FederatedSearchItem | null> {
+    const searchStr = seed.query || `${seed.title} ${seed.artist} official audio`;
+    const [ytRes, itunesRes] = await Promise.allSettled([
+      searchYouTubeResults(searchStr, 'youtube_music', 3800),
+      fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(`${seed.title} ${seed.artist}`)}&media=music&entity=song&limit=2`,
+        {signal: AbortSignal.timeout(2800)},
+      ).then((r) => (r.ok ? r.json() : null)),
+    ]);
+
+    let ytList = ytRes.status === 'fulfilled' ? ytRes.value : [];
+    let bestYt: FederatedSearchItem | undefined =
+      ytList.find((item) => {
+        if (!item.videoId) return false;
+        if (item.durationSec && (item.durationSec < 70 || item.durationSec > 660)) return false;
+        if (NON_SONG_TITLE_RE.test(item.title)) return false;
+        if (!seed.preferLive && BROADCAST_TITLE_RE.test(item.title)) return false;
+        return true;
+      }) ||
+      ytList.find((item) => item.videoId && (!item.durationSec || item.durationSec <= 660)) ||
+      ytList[0];
+
+    if (!bestYt?.videoId) {
+      const fallbackYt = await searchYouTubeResults(
+        `${seed.title} ${seed.artist}`,
+        'youtube',
+        2800,
+      ).catch(() => []);
+      ytList = fallbackYt;
+      bestYt =
+        ytList.find((item) => {
+          if (!item.videoId) return false;
+          if (item.durationSec && (item.durationSec < 70 || item.durationSec > 660)) return false;
+          if (NON_SONG_TITLE_RE.test(item.title)) return false;
+          return true;
+        }) || ytList.find((item) => Boolean(item.videoId));
+    }
+
+    let itunesArt = '';
+    let itunesPreview = '';
+    let itunesDuration = 0;
+    if (itunesRes.status === 'fulfilled' && itunesRes.value?.results?.[0]) {
+      const top = itunesRes.value.results[0] as {
+        artworkUrl100?: string;
+        previewUrl?: string;
+        trackTimeMillis?: number;
+      };
+      if (top.artworkUrl100) {
+        itunesArt = top.artworkUrl100.replace('100x100bb', '600x600bb');
+      }
+      if (top.previewUrl) itunesPreview = top.previewUrl;
+      if (top.trackTimeMillis) itunesDuration = Math.round(top.trackTimeMillis / 1000);
+    }
+
+    if (!bestYt?.videoId && !itunesPreview) return null;
+
+    const videoId = bestYt?.videoId;
+    const artworkUrl =
+      itunesArt ||
+      bestYt?.artworkUrl ||
+      (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '');
+
+    return {
+      id: `home-${categoryId}-${index}-${videoId || index}`,
+      title: seed.title,
+      artist: seed.artist,
+      album: seed.album,
+      platform: videoId ? 'youtube_music' : 'catalog_search',
+      artworkUrl,
+      durationSec: bestYt?.durationSec || itunesDuration || 205,
+      previewUrl: itunesPreview,
+      externalUrl: videoId
+        ? `https://music.youtube.com/watch?v=${videoId}`
+        : `https://music.youtube.com/search?q=${encodeURIComponent(`${seed.title} ${seed.artist}`)}`,
+      sourceLabel: '카테고리 추천',
+      videoId,
+    };
+  }
+
+  const RECENT_VIDEO_FILTER_RE =
+    /teaser|티저|preview|하이라이트|highlight medley|reaction|리액션|shorts|#shorts|1시간|1 hour|2시간|playlist|플레이리스트|모음|compilation|karaoke|노래방|mr 제거|instrumental loop|type beat|making|메이킹|behind|비하인드/i;
+
+  const RECENT_GENRE_QUERIES: Record<string, string[]> = {
+    all: ['Official MV 신곡', 'kpop Official MV', 'Official Music Video pop', 'jpop Official Music Video'],
+    genre_pop: ['Official Music Video pop', 'new pop official music video', 'pop official audio'],
+    genre_jpop: ['jpop Official Music Video', 'J-POP MV 公式', 'japanese music video'],
+    genre_vocaloid: ['初音ミク MV', '重音テト MV', 'vocaloid original MV'],
+    genre_punk: ['pop punk Official Music Video', 'rock Official Music Video'],
+    genre_funk: ['funk music official video', 'disco funk official audio'],
+    genre_kpop: ['kpop Official MV', '신곡 Official MV', '케이팝 신곡 뮤비'],
+    genre_hiphop: ['hip hop Official Music Video', '국힙 신곡 MV'],
+    genre_rnb: ['R&B Official Music Video', '알앤비 신곡'],
+    genre_citypop: ['city pop MV', '시티팝 신곡'],
+    genre_edm: ['EDM Official Music Video', 'house electronic official music video'],
+    genre_jazz: ['jazz session official', 'vocal jazz new'],
+  };
+
+  async function buildRecentTwoMonthTracks(
+    genreId: string,
+    options?: {forceRefresh?: boolean},
+  ): Promise<FederatedSearchItem[]> {
+    const cacheKey = genreId === 'all' ? 'latest' : `latest__${genreId}`;
+    const now = Date.now();
+    const cached = homeCategoryCache.get(cacheKey);
+    if (!options?.forceRefresh && cached && cached.expiresAt > now && cached.items.length >= 6) {
+      return cached.items.slice(0, 10);
+    }
+
+    if (!options?.forceRefresh) {
+      const pending = homeCategoryInFlight.get(cacheKey);
+      if (pending) {
+        const res = await pending;
+        if (res.length > 0) return res.slice(0, 10);
+      }
+    }
+
+    const promise = (async () => {
+      const queries = RECENT_GENRE_QUERIES[genreId] || RECENT_GENRE_QUERIES.all;
+      const pool: FederatedSearchItem[] = [];
+      const seenVids = new Set<string>();
+      const seenNorms = new Set<string>();
+
+      const pushRecent = (raw: FederatedSearchItem, forcedTitle?: string, forcedArtist?: string, forcedAlbum?: string) => {
+        if (!raw.videoId || seenVids.has(raw.videoId)) return;
+        // Strict < 2 months (< 60 days) requirement
+        if (typeof raw.publishedAgeDays !== 'number' || raw.publishedAgeDays >= 60) return;
+        if (raw.durationSec < 75 || raw.durationSec > 480) return;
+        if (
+          NON_SONG_TITLE_RE.test(raw.title) ||
+          BROADCAST_TITLE_RE.test(raw.title) ||
+          RECENT_VIDEO_FILTER_RE.test(raw.title)
+        ) {
+          return;
+        }
+        if (genreId === 'genre_funk' && /phonk/i.test(raw.title)) return;
+
+        const cleaned = cleanSongMeta(forcedTitle || raw.title, forcedArtist || raw.artist);
+        const norm = normalizeMatchTokens(`${cleaned.title} ${cleaned.artist}`);
+        if (!norm || seenNorms.has(norm)) return;
+        seenVids.add(raw.videoId);
+        seenNorms.add(norm);
+
+        pool.push({
+          ...raw,
+          id: `recent-${cacheKey}-${pool.length}-${raw.videoId}`,
+          title: cleaned.title,
+          artist: cleaned.artist,
+          album: forcedAlbum || raw.publishedText || '최근 2개월 신곡',
+          sourceLabel: raw.publishedText ? `최신 · ${raw.publishedText}` : '2개월 미만 신곡',
+        });
+      };
+
+      // For general "최신", also pull Apple Music RSS songs released within the last 60 days and verify <60d MVs on YouTube
+      const appleMatchesPromise =
+        genreId === 'all' || genreId === 'genre_kpop' || genreId === 'genre_pop' || genreId === 'genre_jpop'
+          ? (async () => {
+              const cutoffDate = new Date(Date.now() - 59 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+              const feeds =
+                genreId === 'genre_pop'
+                  ? ['https://rss.marketingtools.apple.com/api/v2/us/music/most-played/25/songs.json']
+                  : genreId === 'genre_jpop'
+                    ? ['https://rss.marketingtools.apple.com/api/v2/jp/music/most-played/25/songs.json']
+                    : [
+                        'https://rss.marketingtools.apple.com/api/v2/kr/music/most-played/25/songs.json',
+                        'https://rss.marketingtools.apple.com/api/v2/us/music/most-played/15/songs.json',
+                      ];
+
+              const feedRes = await Promise.allSettled(
+                feeds.map((u) => fetch(u, {signal: AbortSignal.timeout(2800)}).then((r) => (r.ok ? r.json() : null))),
+              );
+              const freshSongs: Array<{title: string; artist: string; releaseDate: string}> = [];
+              const seenSeed = new Set<string>();
+              for (const res of feedRes) {
+                if (res.status !== 'fulfilled' || !res.value) continue;
+                const rows = (
+                  res.value as {feed?: {results?: Array<{name?: string; artistName?: string; releaseDate?: string}>}}
+                )?.feed?.results;
+                if (!Array.isArray(rows)) continue;
+                for (const r of rows) {
+                  const rd = (r.releaseDate || '').trim();
+                  if (!rd || rd < cutoffDate) continue;
+                  const title = (r.name || '').trim();
+                  const artist = (r.artistName || '').trim();
+                  if (!title || !artist) continue;
+                  const key = normalizeMatchTokens(`${title} ${artist}`);
+                  if (!key || seenSeed.has(key)) continue;
+                  seenSeed.add(key);
+                  freshSongs.push({title, artist, releaseDate: rd});
+                }
+              }
+              freshSongs.sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+              const resolvedApple = await Promise.allSettled(
+                freshSongs.slice(0, 6).map(async (song) => {
+                  const ytList = await searchYouTubeResults(
+                    `${song.title} ${song.artist} MV`,
+                    'youtube_recent_month',
+                    3800,
+                  );
+                  const best = ytList.find(
+                    (it) =>
+                      typeof it.publishedAgeDays === 'number' &&
+                      it.publishedAgeDays < 60 &&
+                      it.durationSec >= 75 &&
+                      it.durationSec <= 480 &&
+                      !RECENT_VIDEO_FILTER_RE.test(it.title),
+                  );
+                  return best ? {best, song} : null;
+                }),
+              );
+              return resolvedApple
+                .filter(
+                  (r): r is PromiseFulfilledResult<{best: FederatedSearchItem; song: {title: string; artist: string; releaseDate: string}}> =>
+                    r.status === 'fulfilled' && Boolean(r.value),
+                )
+                .map((r) => r.value);
+            })().catch(() => [])
+          : Promise.resolve([]);
+
+      const ytRecentPromise = Promise.allSettled(
+        queries.map((q) => searchYouTubeResults(q, 'youtube_recent_month', 4200)),
+      );
+
+      const [appleHits, ytBatches] = await Promise.all([appleMatchesPromise, ytRecentPromise]);
+
+      for (const hit of appleHits) {
+        pushRecent(hit.best, hit.song.title, hit.song.artist, hit.song.releaseDate);
+      }
+
+      const rawYtItems: FederatedSearchItem[] = [];
+      for (const batch of ytBatches) {
+        if (batch.status === 'fulfilled') rawYtItems.push(...batch.value);
+      }
+      if (options?.forceRefresh) {
+        rawYtItems.sort(() => Math.random() - 0.5);
+      } else {
+        rawYtItems.sort((a, b) => (a.publishedAgeDays ?? 99) - (b.publishedAgeDays ?? 99));
+      }
+      for (const item of rawYtItems) {
+        pushRecent(item);
+        if (pool.length >= 12) break;
+      }
+
+      // If sparse for niche genres, run upload-date-sorted search still strictly filtered to < 60 days
+      if (pool.length < 8) {
+        const extraBatches = await Promise.allSettled(
+          queries.slice(0, 2).map((q) => searchYouTubeResults(q, 'youtube_sort_date', 4000)),
+        );
+        for (const batch of extraBatches) {
+          if (batch.status !== 'fulfilled') continue;
+          for (const item of batch.value) {
+            pushRecent(item);
+            if (pool.length >= 12) break;
+          }
+        }
+      }
+
+      const finalItems = pool.slice(0, 10);
+      if (finalItems.length > 0) {
+        homeCategoryCache.set(cacheKey, {
+          items: finalItems,
+          expiresAt: Date.now() + RECENT_CACHE_TTL_MS,
+        });
+        schedulePersistHomeCache();
+        return finalItems;
+      }
+      return cached?.items || [];
+    })().finally(() => {
+      homeCategoryInFlight.delete(cacheKey);
+    });
+
+    if (!options?.forceRefresh) {
+      homeCategoryInFlight.set(cacheKey, promise);
+    }
+
+    return promise;
+  }
+
+  async function getOrBuildHomeCategoryTracks(
+    categoryId: string,
+    options?: {forceRefresh?: boolean; maxCount?: number},
+  ): Promise<FederatedSearchItem[]> {
+    if (categoryId === 'latest') {
+      const recent = await buildRecentTwoMonthTracks('all', {forceRefresh: options?.forceRefresh});
+      return recent.slice(0, options?.maxCount ?? 10);
+    }
+
+    const key = HOME_CATEGORY_BANK[categoryId] ? categoryId : 'all';
+    const maxCount = options?.maxCount ?? 10;
+    const now = Date.now();
+    const cached = homeCategoryCache.get(key);
+    if (
+      !options?.forceRefresh &&
+      cached &&
+      cached.expiresAt > now &&
+      cached.items.length >= Math.min(maxCount, 6)
+    ) {
+      return cached.items.slice(0, maxCount);
+    }
+
+    if (!options?.forceRefresh) {
+      const pending = homeCategoryInFlight.get(key);
+      if (pending) {
+        const res = await pending;
+        if (res.length > 0) {
+          return res.slice(0, maxCount);
+        }
+      }
+    }
+
+    const promise = (async () => {
+      // Fast refresh path when we already have resolved tracks: shuffle + pull fresh YouTube Radio Mix tracks
+      if (options?.forceRefresh && cached && cached.items.length >= 6) {
+        const shuffledCached = [...cached.items].sort(() => Math.random() - 0.5);
+        const anchor = shuffledCached.find((t) => Boolean(t.videoId));
+        if (anchor?.videoId) {
+          try {
+            const radioExtras = await Promise.race([
+              fetchYouTubeRadioMix(anchor.videoId),
+              new Promise<FederatedSearchItem[]>((resolve) => setTimeout(() => resolve([]), 3200)),
+            ]);
+            const seenVids = new Set(shuffledCached.map((v) => v.videoId).filter(Boolean));
+            const extraClean = radioExtras
+              .filter(
+                (r) =>
+                  r.videoId &&
+                  !seenVids.has(r.videoId) &&
+                  !NON_SONG_TITLE_RE.test(r.title) &&
+                  !BROADCAST_TITLE_RE.test(r.title),
+              )
+              .slice(0, 4)
+              .map((r) => {
+                const cleaned = cleanSongMeta(r.title, r.artist);
+                return {
+                  ...r,
+                  title: cleaned.title,
+                  artist: cleaned.artist,
+                  sourceLabel: '카테고리 추천',
+                };
+              });
+            const mixed = [...extraClean, ...shuffledCached].slice(0, 10);
+            homeCategoryCache.set(key, {items: mixed, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+            schedulePersistHomeCache();
+            return mixed;
+          } catch {
+            // fallback to shuffled cached items
+          }
+        }
+        homeCategoryCache.set(key, {
+          items: shuffledCached,
+          expiresAt: Date.now() + HOME_CACHE_TTL_MS,
+        });
+        schedulePersistHomeCache();
+        return shuffledCached;
+      }
+
+      const baseSeeds = HOME_CATEGORY_BANK[key] || HOME_CATEGORY_BANK.all;
+      let seedsToResolve: HomeSongSeed[] = options?.forceRefresh
+        ? [...baseSeeds].sort(() => Math.random() - 0.5)
+        : [...baseSeeds];
+
+      // For default Home ("all"), blend live recent trending chart hits (KR + US Apple Music RSS) with curated latest tracks
+      if (key === 'all') {
+        try {
+          const [krFeed, usFeed] = await Promise.allSettled([
+            fetch('https://rss.marketingtools.apple.com/api/v2/kr/music/most-played/10/songs.json', {
+              signal: AbortSignal.timeout(3000),
+            }).then((r) => (r.ok ? r.json() : null)),
+            fetch('https://rss.marketingtools.apple.com/api/v2/us/music/most-played/8/songs.json', {
+              signal: AbortSignal.timeout(3000),
+            }).then((r) => (r.ok ? r.json() : null)),
+          ]);
+          const liveItems: Array<{seed: HomeSongSeed; releaseDate: string}> = [];
+          const seenLive = new Set<string>();
+          const minYear = 2023;
+          const ingestChart = (feedRes: PromiseSettledResult<unknown>) => {
+            if (feedRes.status !== 'fulfilled' || !feedRes.value) return;
+            const results = (
+              feedRes.value as {
+                feed?: {results?: Array<{name?: string; artistName?: string; releaseDate?: string}>};
+              }
+            )?.feed?.results;
+            if (!Array.isArray(results)) return;
+            for (const item of results) {
+              const title = (item.name || '').trim();
+              const artist = (item.artistName || '').trim();
+              if (!title || !artist) continue;
+              const releaseDate = (item.releaseDate || '').trim();
+              const relYear = Number(releaseDate.slice(0, 4)) || 2025;
+              if (relYear < minYear) continue;
+              const norm = normalizeMatchTokens(`${title} ${artist}`);
+              if (!norm || seenLive.has(norm)) continue;
+              seenLive.add(norm);
+              liveItems.push({
+                releaseDate,
+                seed: {
+                  title,
+                  artist,
+                  album: '최신 인기 차트',
+                  query: `${title} ${artist} official audio`,
+                },
+              });
+            }
+          };
+          ingestChart(krFeed);
+          ingestChart(usFeed);
+
+          const liveSeeds = liveItems.map((entry) => entry.seed);
+
+          if (liveSeeds.length > 0) {
+            const combined: HomeSongSeed[] = [];
+            const seenCombined = new Set<string>();
+            const liveLimit = 5;
+            const topLive = options?.forceRefresh
+              ? [...liveSeeds].sort(() => Math.random() - 0.5).slice(0, liveLimit)
+              : liveSeeds.slice(0, liveLimit);
+            for (const s of [...topLive, ...seedsToResolve]) {
+              const norm = normalizeMatchTokens(`${s.title} ${s.artist}`);
+              if (!norm || seenCombined.has(norm)) continue;
+              seenCombined.add(norm);
+              combined.push(s);
+            }
+            seedsToResolve = combined;
+          }
+        } catch {
+          // keep curated latest seeds on chart fetch timeout
+        }
+      }
+
+      // Always build full 10-track batch once so overview & category switches share the exact same cache
+      const resolved = await Promise.all(
+        seedsToResolve
+          .slice(0, 10)
+          .map((seed, idx) => resolveHomeSeedTrack(seed, key, idx).catch(() => null)),
+      );
+      const valid = resolved.filter((x): x is FederatedSearchItem => Boolean(x));
+
+      // On manual refresh, append fresh related tracks via YouTube Radio Mix
+      if (options?.forceRefresh && valid[0]?.videoId) {
+        try {
+          const radioExtras = await fetchYouTubeRadioMix(valid[0].videoId);
+          const seenVids = new Set(valid.map((v) => v.videoId).filter(Boolean));
+          const extraClean = radioExtras
+            .filter((r) => r.videoId && !seenVids.has(r.videoId) && !NON_SONG_TITLE_RE.test(r.title))
+            .slice(0, 4)
+            .map((r) => {
+              const cleaned = cleanSongMeta(r.title, r.artist);
+              return {...r, title: cleaned.title, artist: cleaned.artist, sourceLabel: '카테고리 추천'};
+            });
+          if (extraClean.length > 0) {
+            const mixed = [...extraClean, ...valid].slice(0, 10);
+            homeCategoryCache.set(key, {items: mixed, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+            schedulePersistHomeCache();
+            return mixed;
+          }
+        } catch {
+          // ignore radio expansion error
+        }
+      }
+
+      if (valid.length > 0) {
+        const existing = homeCategoryCache.get(key)?.items || [];
+        if (valid.length >= existing.length || options?.forceRefresh) {
+          homeCategoryCache.set(key, {items: valid, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+          schedulePersistHomeCache();
+        }
+        return valid;
+      }
+      return cached?.items || [];
+    })().finally(() => {
+      homeCategoryInFlight.delete(key);
+    });
+
+    if (!options?.forceRefresh) {
+      homeCategoryInFlight.set(key, promise);
+    }
+
+    const result = await promise;
+    return result.slice(0, maxCount);
+  }
+
+  async function warmAllHomeCategories(): Promise<void> {
+    await loadPersistedHomeCache();
+    const allIds = ['all', ...HOME_MOOD_ORDER, ...HOME_GENRE_ORDER];
+    const now = Date.now();
+    const missingIds = allIds.filter((id) => {
+      const c = homeCategoryCache.get(id);
+      return !c || c.expiresAt <= now || c.items.length < 6;
+    });
+    for (let i = 0; i < missingIds.length; i += 2) {
+      const chunk = missingIds.slice(i, i + 2);
+      await Promise.allSettled(
+        chunk.map((catId) => getOrBuildHomeCategoryTracks(catId, {maxCount: 10})),
+      );
+    }
+  }
+
+  async function getOrBuildMoodGenreTracks(
+    moodId: string,
+    genreId: string,
+    options?: {forceRefresh?: boolean},
+  ): Promise<FederatedSearchItem[]> {
+    if (moodId === 'all' && genreId === 'all') {
+      return getOrBuildHomeCategoryTracks('all', {forceRefresh: options?.forceRefresh, maxCount: 10});
+    }
+    if (moodId === 'latest') {
+      return buildRecentTwoMonthTracks(genreId, {forceRefresh: options?.forceRefresh});
+    }
+    if (moodId === 'all') {
+      return getOrBuildHomeCategoryTracks(genreId, {forceRefresh: options?.forceRefresh, maxCount: 10});
+    }
+    if (genreId === 'all') {
+      return getOrBuildHomeCategoryTracks(moodId, {forceRefresh: options?.forceRefresh, maxCount: 10});
+    }
+
+    const comboKey = `${moodId}__${genreId}`;
+    const now = Date.now();
+    const cached = homeCategoryCache.get(comboKey);
+    if (!options?.forceRefresh && cached && cached.expiresAt > now && cached.items.length >= 6) {
+      return cached.items.slice(0, 10);
+    }
+
+    if (!options?.forceRefresh) {
+      const pending = homeCategoryInFlight.get(comboKey);
+      if (pending) {
+        const res = await pending;
+        if (res.length > 0) return res.slice(0, 10);
+      }
+    }
+
+    const promise = (async () => {
+      // Fast refresh when already cached
+      if (options?.forceRefresh && cached && cached.items.length >= 6) {
+        const shuffled = [...cached.items].sort(() => Math.random() - 0.5);
+        const anchor = shuffled.find((t) => Boolean(t.videoId));
+        if (anchor?.videoId) {
+          try {
+            const radioExtras = await Promise.race([
+              fetchYouTubeRadioMix(anchor.videoId),
+              new Promise<FederatedSearchItem[]>((resolve) => setTimeout(() => resolve([]), 3200)),
+            ]);
+            const seenVids = new Set(shuffled.map((v) => v.videoId).filter(Boolean));
+            const extraClean = radioExtras
+              .filter(
+                (r) =>
+                  r.videoId &&
+                  !seenVids.has(r.videoId) &&
+                  !NON_SONG_TITLE_RE.test(r.title) &&
+                  !BROADCAST_TITLE_RE.test(r.title),
+              )
+              .slice(0, 3)
+              .map((r) => {
+                const cleaned = cleanSongMeta(r.title, r.artist);
+                return {...r, title: cleaned.title, artist: cleaned.artist, sourceLabel: '맞춤 조합 추천'};
+              });
+            const mixed = [...extraClean, ...shuffled].slice(0, 10);
+            homeCategoryCache.set(comboKey, {items: mixed, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+            schedulePersistHomeCache();
+            return mixed;
+          } catch {
+            // ignore radio expansion error
+          }
+        }
+        homeCategoryCache.set(comboKey, {items: shuffled, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+        schedulePersistHomeCache();
+        return shuffled;
+      }
+
+      // 1) Use curated Mood x Genre combo bank when available
+      const curatedSeeds = HOME_COMBO_BANK[comboKey];
+      if (curatedSeeds && curatedSeeds.length > 0) {
+        const seeds = options?.forceRefresh
+          ? [...curatedSeeds].sort(() => Math.random() - 0.5)
+          : curatedSeeds;
+        const resolved = await Promise.all(
+          seeds.slice(0, 10).map((seed, idx) => resolveHomeSeedTrack(seed, comboKey, idx).catch(() => null)),
+        );
+        const valid = resolved.filter((x): x is FederatedSearchItem => Boolean(x));
+        if (valid.length >= 6) {
+          homeCategoryCache.set(comboKey, {items: valid, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+          schedulePersistHomeCache();
+          return valid.slice(0, 10);
+        }
+      }
+
+      // 2) Dynamic Mood x Genre query blend across YouTube Music + Deezer + YouTube Song
+      const moodQ = MOOD_QUERY_MAP[moodId] || {ko: '', en: moodId};
+      const genreQ = GENRE_QUERY_MAP[genreId] || {ko: '', en: genreId.replace(/^genre_/, '')};
+      const queryEn = `${moodQ.en} ${genreQ.en}`.trim();
+      const queryKo = `${moodQ.ko} ${genreQ.ko} 노래`.trim();
+
+      const [ytMusicRes, ytSongRes, deezerRes] = await Promise.allSettled([
+        searchYouTubeResults(`${queryEn} song`, 'youtube_music', 4200),
+        searchYouTubeResults(queryKo, 'youtube_song', 4200),
+        searchDeezerThemeTracks([queryEn, `${genreQ.en} ${moodQ.en}`]),
+      ]);
+
+      const pool: FederatedSearchItem[] = [];
+      const seenKeys = new Set<string>();
+      const seenVids = new Set<string>();
+
+      const pushUnique = (raw: FederatedSearchItem) => {
+        if (!raw.title || !raw.artist) return;
+        if (raw.durationSec && (raw.durationSec < 75 || raw.durationSec > 660)) return;
+        if (NON_SONG_TITLE_RE.test(raw.title) || BROADCAST_TITLE_RE.test(raw.title)) return;
+        if (raw.videoId && seenVids.has(raw.videoId)) return;
+        const cleaned = cleanSongMeta(raw.title, raw.artist);
+        const norm = normalizeMatchTokens(`${cleaned.title} ${cleaned.artist}`);
+        if (!norm || seenKeys.has(norm)) return;
+        seenKeys.add(norm);
+        if (raw.videoId) seenVids.add(raw.videoId);
+        pool.push({
+          ...raw,
+          id: `combo-${comboKey}-${pool.length}-${raw.videoId || pool.length}`,
+          title: cleaned.title,
+          artist: cleaned.artist,
+          sourceLabel: '맞춤 조합 추천',
+        });
+      };
+
+      if (ytMusicRes.status === 'fulfilled') ytMusicRes.value.forEach(pushUnique);
+      if (deezerRes.status === 'fulfilled') deezerRes.value.forEach(pushUnique);
+      if (ytSongRes.status === 'fulfilled') ytSongRes.value.forEach(pushUnique);
+
+      // Top up cleanly from base genre tracks if sparse so user always gets 10 playable songs
+      if (pool.length < 10) {
+        const genreFallback = await getOrBuildHomeCategoryTracks(genreId, {maxCount: 10}).catch(() => []);
+        genreFallback.forEach(pushUnique);
+      }
+
+      const finalList = pool.slice(0, 10);
+      if (finalList.length > 0) {
+        homeCategoryCache.set(comboKey, {items: finalList, expiresAt: Date.now() + HOME_CACHE_TTL_MS});
+        schedulePersistHomeCache();
+      }
+      return finalList;
+    })().finally(() => {
+      homeCategoryInFlight.delete(comboKey);
+    });
+
+    if (!options?.forceRefresh) {
+      homeCategoryInFlight.set(comboKey, promise);
+    }
+
+    return promise;
+  }
+
+  app.get('/api/home-category-tracks', async (req, res) => {
+    const mood = typeof req.query.mood === 'string' ? req.query.mood.trim() : '';
+    const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : 'all';
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+    try {
+      if (mood || genre) {
+        const m = mood || 'all';
+        const g = genre || 'all';
+        const items = await getOrBuildMoodGenreTracks(m, g, {forceRefresh});
+        res.json({category: `${m}__${g}`, mood: m, genre: g, items});
+        return;
+      }
+      const items = await getOrBuildHomeCategoryTracks(category, {forceRefresh, maxCount: 10});
+      res.json({category, items});
+    } catch {
+      const fallbackKey = mood && genre ? `${mood}__${genre}` : category;
+      res.json({category: fallbackKey, items: homeCategoryCache.get(fallbackKey)?.items || []});
+    }
+  });
+
+  app.get('/api/home-categories-overview', async (req, res) => {
+    try {
+      const group = typeof req.query.group === 'string' ? req.query.group.trim() : 'all';
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const rawLimit = Number(req.query.limit);
+      const limit = Number.isFinite(rawLimit) ? Math.min(10, Math.max(1, Math.floor(rawLimit))) : 6;
+      const targetIds =
+        group === 'moods'
+          ? ['all', ...HOME_MOOD_ORDER]
+          : group === 'genres'
+            ? [...HOME_GENRE_ORDER]
+            : ['all', ...HOME_MOOD_ORDER, ...HOME_GENRE_ORDER];
+
+      const out: Record<string, FederatedSearchItem[]> = {};
+      const batchSize = forceRefresh ? 4 : 3;
+      for (let i = 0; i < targetIds.length; i += batchSize) {
+        const chunk = targetIds.slice(i, i + batchSize);
+        const batchResults = await Promise.all(
+          chunk.map(async (catId) => {
+            const items = await getOrBuildHomeCategoryTracks(catId, {
+              forceRefresh,
+              maxCount: limit,
+            }).catch(() => homeCategoryCache.get(catId)?.items?.slice(0, limit) || []);
+            return [catId, items.slice(0, limit)] as const;
+          }),
+        );
+        for (const [catId, items] of batchResults) {
+          out[catId] = items;
+        }
+      }
+      res.json({categories: out});
+    } catch {
+      res.status(500).json({error: '카테고리별 추천곡 목록을 불러오지 못했습니다.'});
     }
   });
 
@@ -2145,8 +3919,8 @@ async function startServer() {
                 : parsed.hostname;
       }
 
-      // Try catalog preview match when no direct media stream exists
-      if (!directStreamUrl) {
+      // Try catalog preview match only when metadata/artwork is still missing
+      if (!directStreamUrl && (!artworkUrl || !title || artist.includes('Link') || artist.includes('Creator'))) {
         const cleanQuery = `${title.replace(/\[[^\]]*\]|\([^)]*(official|mv|lyrics|audio|live)[^)]*\)/gi, '').trim()} ${
           artist.includes('Link') || artist.includes('Creator') ? '' : artist
         }`.trim();
@@ -2181,16 +3955,29 @@ async function startServer() {
     }
   });
 
-  // Extract genuine full-length MP3 bytes for offline encrypted storage (NO 30s highlights, NO synth fallback)
+  // Extract genuine full-length MP3 bytes for offline encrypted storage (fast <=10s pipeline)
   app.post('/api/extract-mp3', async (req, res) => {
     const title = typeof req.body?.title === 'string' ? req.body.title : 'Untitled Track';
     const artist = typeof req.body?.artist === 'string' ? req.body.artist : 'Unknown Artist';
-    const album = typeof req.body?.album === 'string' ? req.body.album : '플리제작소';
+    const album = typeof req.body?.album === 'string' ? req.body.album : 'Music';
     const sourceUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl : '';
     const directStreamUrl = typeof req.body?.directStreamUrl === 'string' ? req.body.directStreamUrl : '';
     const expectedDurationSec = Number(req.body?.durationSec) || 180;
+    const cleanedMeta = cleanSongMeta(title, artist);
+    const cacheKey = `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}|${sourceUrl}`;
+    const normCacheKey = `norm|${normalizeMatchTokens(cleanedMeta.title)}|${normalizeMatchTokens(cleanedMeta.artist)}`;
 
     try {
+      const cached = getCachedExtractedMp3(cacheKey) || getCachedExtractedMp3(normCacheKey);
+      if (cached) {
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('X-Audio-Origin', 'direct-stream');
+        res.setHeader('X-Audio-Duration', String(cached.durationSec));
+        res.setHeader('X-Audio-Bitrate', '320');
+        res.send(cached.mp3Buffer);
+        return;
+      }
+
       const fullMatch = await resolveFullAudioMatch({
         title,
         artist,
@@ -2218,21 +4005,31 @@ async function startServer() {
         mp3Buffer = transcoded.mp3Buffer;
         durationSec = transcoded.durationSec;
       } catch {
-        // Fallback: buffer fetch for direct progressive streams
+        // Fallback: buffer fetch for direct progressive streams (ignore HLS manifests)
         const {buffer, contentType} = await fetchBufferWithLimit(
           fullMatch.streamUrl,
           65 * 1024 * 1024,
         );
+        const ctLower = contentType.toLowerCase();
+        if (ctLower.includes('mpegurl') || buffer.subarray(0, 16).toString('utf8').includes('#EXTM3U')) {
+          throw new Error(`"${title}" 곡의 암호화되지 않은 전체 음원 스트림을 불러오지 못했습니다.`);
+        }
         let ext = 'm4a';
-        if (contentType.includes('mpeg') || fullMatch.streamUrl.endsWith('.mp3')) ext = 'mp3';
-        else if (contentType.includes('mp4') || fullMatch.streamUrl.endsWith('.mp4')) ext = 'mp4';
-        else if (contentType.includes('webm') || fullMatch.streamUrl.endsWith('.webm')) ext = 'webm';
-        else if (contentType.includes('wav')) ext = 'wav';
-        else if (contentType.includes('ogg')) ext = 'ogg';
+        if ((ctLower.includes('mpeg') && !ctLower.includes('mpegurl')) || /\.mp3(\?|$)/i.test(fullMatch.streamUrl)) {
+          ext = 'mp3';
+        } else if (ctLower.includes('mp4') || /\.mp4(\?|$)/i.test(fullMatch.streamUrl)) ext = 'mp4';
+        else if (ctLower.includes('webm') || /\.webm(\?|$)/i.test(fullMatch.streamUrl)) ext = 'webm';
+        else if (ctLower.includes('wav')) ext = 'wav';
+        else if (ctLower.includes('ogg')) ext = 'ogg';
 
         const transcoded = await transcodeBufferToMp3(buffer, ext, {title, artist, album});
         mp3Buffer = transcoded.mp3Buffer;
         durationSec = transcoded.durationSec;
+      }
+
+      setCachedExtractedMp3(cacheKey, mp3Buffer, durationSec);
+      if (normCacheKey !== 'norm||') {
+        setCachedExtractedMp3(normCacheKey, mp3Buffer, durationSec);
       }
 
       res.setHeader('Content-Type', 'audio/mpeg');
@@ -2241,8 +4038,12 @@ async function startServer() {
       res.setHeader('X-Audio-Bitrate', '320');
       res.send(mp3Buffer);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '전체 음원 MP3 변환에 실패했습니다.';
-      res.status(422).json({error: msg});
+      const rawMsg = err instanceof Error ? err.message : '';
+      const safeMsg =
+        rawMsg && !rawMsg.includes('/usr/bin/') && !rawMsg.includes('/tmp/')
+          ? rawMsg
+          : `"${title}" 곡의 전체 음원 MP3 변환에 실패했습니다. 다른 버전 또는 검색 결과를 선택해 주세요.`;
+      res.status(422).json({error: safeMsg});
     }
   });
 
@@ -2262,7 +4063,7 @@ async function startServer() {
       : 'Local Media';
     const album = typeof req.body?.album === 'string' && req.body.album.trim()
       ? req.body.album.trim()
-      : '플리제작소';
+      : 'Music';
 
     const rawExt = path.extname(file.originalname).replace('.', '').toLowerCase() || 'mp4';
     try {
@@ -2667,6 +4468,62 @@ async function startServer() {
     }
   });
 
+  // Export zero-framework standalone single-file index.html (double-clickable file:// & Vercel static ready)
+  app.get('/api/export-standalone-html', async (_req, res) => {
+    try {
+      const htmlPath = path.resolve(__dirname, 'github-vercel', 'index.html');
+      const data = await fs.readFile(htmlPath);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="index.html"');
+      res.setHeader('Content-Length', String(data.length));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(data);
+    } catch {
+      res.status(500).json({error: '단일 index.html 파일을 불러오지 못했습니다.'});
+    }
+  });
+
+  // Export clean zero-framework GitHub + Vercel static ZIP (index.html + README.md + LICENSE only)
+  app.get('/api/export-github-bundle', async (_req, res) => {
+    const outZip = path.join(os.tmpdir(), `sona-vault-github-${Date.now()}-${crypto.randomUUID()}.zip`);
+    const pythonZipScript = `
+import os, sys, zipfile
+root = sys.argv[1]
+out_zip = sys.argv[2]
+files = [
+    (os.path.join(root, 'github-vercel', 'index.html'), 'index.html'),
+    (os.path.join(root, 'github-vercel', 'README.md'), 'README.md'),
+    (os.path.join(root, 'LICENSE'), 'LICENSE'),
+]
+api_dir = os.path.join(root, 'github-vercel', 'api')
+if os.path.isdir(api_dir):
+    for name in sorted(os.listdir(api_dir)):
+        if name.endswith('.js'):
+            files.append((os.path.join(api_dir, name), os.path.join('api', name)))
+with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+    for src, arc in files:
+        if os.path.isfile(src):
+            zf.write(src, arcname=arc)
+`;
+
+    try {
+      await execFileAsync('python3', ['-c', pythonZipScript, __dirname, outZip], {
+        timeout: 20_000,
+      });
+      const stat = await fs.stat(outZip);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="sona-vault-github.zip"');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'no-store');
+      const data = await fs.readFile(outZip);
+      res.send(data);
+    } catch {
+      res.status(500).json({error: 'GitHub 공유용 압축 파일을 생성하지 못했습니다.'});
+    } finally {
+      void fs.unlink(outZip).catch(() => {});
+    }
+  });
+
   app.use('/api', (_req, res) => {
     res.status(404).json({error: '요청한 API 경로를 찾을 수 없습니다.'});
   });
@@ -2716,6 +4573,9 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`플리제작소 server listening on http://0.0.0.0:${PORT}`);
+    setTimeout(() => {
+      void warmAllHomeCategories().catch(() => {});
+    }, 300);
   });
 }
 

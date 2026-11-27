@@ -1,0 +1,1984 @@
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Music — 오프라인 MP3 & 맞춤 플레이리스트 스튜디오</title>
+  <meta name="description" content="설치·빌드 없이 브라우저에서 바로 실행되는 오프라인 MP3 암호화 보관함 및 맞춤 플레이리스트 스튜디오" />
+  <meta name="theme-color" content="#0B0D10" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F6F7F9;
+      --bg-elev: #FFFFFF;
+      --bg-soft: #ECEEF3;
+      --bg-card: #FFFFFF;
+      --border: rgba(24, 24, 27, 0.10);
+      --text: #111318;
+      --text-muted: #64748B;
+      --accent: #3B82F6;
+      --accent-hover: #2563EB;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-fg: #FFFFFF;
+      --danger: #EF4444;
+      --ok: #10B981;
+      --radius: 14px;
+      --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+      --font-display: 'Plus Jakarta Sans', 'DM Sans', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    html.dark {
+      --bg: #0B0D10;
+      --bg-elev: #12161E;
+      --bg-soft: #191D26;
+      --bg-card: #131720;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #F4F4F5;
+      --text-muted: #94A3B8;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    button, input, select, textarea { font-family: inherit; }
+    button { cursor: pointer; }
+
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 0 16px;
+    }
+
+    /* Header (3-zone contract) */
+    header.topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(16px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 62px;
+    }
+    .brand {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      text-decoration: none;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+
+    nav.desktop-nav {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      overflow-x: auto;
+    }
+    .nav-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      font-size: 14px;
+      font-weight: 500;
+      padding: 10px 4px;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: color .15s, border-color .15s;
+    }
+    .nav-btn:hover { color: var(--text); }
+    .nav-btn.active {
+      color: var(--text);
+      font-weight: 700;
+      border-bottom-color: var(--accent);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .icon-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .15s;
+    }
+    .icon-btn:hover { background: var(--bg-soft); }
+
+    .primary-btn {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 12.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background .15s;
+    }
+    .primary-btn:hover { background: var(--accent-hover); }
+    .primary-btn:disabled { opacity: .6; cursor: not-allowed; }
+
+    .secondary-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .secondary-btn:hover { background: var(--bg-soft); }
+    .secondary-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+    /* Utility bar below header */
+    .utility-strip {
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--bg-elev) 65%, transparent);
+    }
+    .utility-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 16px;
+    }
+    .status-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .utility-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    main.page-main {
+      padding: 22px 16px 140px;
+    }
+
+    /* Filter chips */
+    .filter-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 4px 2px 6px;
+    }
+    .filter-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      padding: 0 6px 0 2px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chip {
+      min-height: 36px;
+      padding: 7px 14px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: var(--bg-soft);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all .15s;
+    }
+    .chip:hover { filter: brightness(1.08); }
+    .chip.genre {
+      background: var(--bg-card);
+      border-color: var(--border);
+      min-height: 34px;
+    }
+    .chip.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+
+    /* Section Header */
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 22px 0 14px;
+    }
+    .sec-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 0 0 3px;
+    }
+    .sec-title {
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 800;
+      margin: 0;
+      letter-spacing: -0.02em;
+    }
+
+    /* Quick Picks Grid */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    @media (min-width: 640px) { .cards-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (min-width: 900px) { .cards-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+    @media (min-width: 1120px) { .cards-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+    .shelf-scroll {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+    }
+    .shelf-scroll .track-card {
+      width: 168px;
+      flex-shrink: 0;
+    }
+
+    .track-card {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      padding: 0;
+      text-align: left;
+      color: #fff;
+      display: block;
+      width: 100%;
+    }
+    .track-card.playing {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent);
+    }
+    .track-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform .25s ease;
+    }
+    .track-card:hover img { transform: scale(1.05); }
+    .track-grad {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, rgba(0, 0, 0, .90) 0%, rgba(0, 0, 0, .28) 55%, transparent 100%);
+    }
+    .track-play-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, .65);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity .15s;
+    }
+    .track-card:hover .track-play-badge,
+    .track-card.playing .track-play-badge { opacity: 1; }
+    .track-card.playing .track-play-badge {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+    .track-info {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 12px;
+    }
+    .track-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin: 0 0 3px;
+    }
+    .track-meta {
+      font-size: 11px;
+      color: rgba(255, 255, 255, .78);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+      margin: 0;
+    }
+
+    /* Panels / Lists */
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+
+    .input {
+      width: 100%;
+      min-height: 42px;
+      padding: 9px 13px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      outline: none;
+    }
+    .input:focus { border-color: var(--accent); }
+
+    .track-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .track-row-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1;
+    }
+    .thumb-sm {
+      width: 46px;
+      height: 46px;
+      border-radius: 10px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: var(--bg-soft);
+    }
+    .ellipsis {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Skeleton */
+    .skeleton {
+      aspect-ratio: 1 / 1;
+      border-radius: 14px;
+      background: var(--bg-soft);
+      animation: pulse 1.3s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100%{opacity:.5} 50%{opacity:.95} }
+
+    /* Player Bar */
+    .player-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+      backdrop-filter: blur(18px);
+      border-top: 1px solid var(--border);
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    }
+    .player-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .seek-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .player-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 70;
+      background: rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: 100%;
+      max-width: 560px;
+      max-height: 86vh;
+      overflow-y: auto;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+    }
+
+    /* Toast Banner */
+    .toast {
+      position: fixed;
+      top: 74px;
+      right: 18px;
+      z-index: 80;
+      max-width: 360px;
+      padding: 11px 15px;
+      border-radius: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 12px 32px rgba(0,0,0,.35);
+      display: none;
+    }
+    .toast.show { display: block; }
+
+    .hidden { display: none !important; }
+    .pill-muted {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: var(--bg-soft);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    @media (max-width: 767px) {
+      nav.desktop-nav {
+        gap: 12px;
+      }
+      .nav-btn { font-size: 12.5px; padding: 8px 2px; }
+      .topbar-inner { gap: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#home" class="brand" id="brandLink">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Music</span>
+      </a>
+
+      <nav class="desktop-nav" aria-label="주요 메뉴">
+        <button type="button" class="nav-btn active" data-tab="home">홈</button>
+        <button type="button" class="nav-btn" data-tab="playlists">맞춤 플레이리스트</button>
+        <button type="button" class="nav-btn" data-tab="vault">MP3 보관함</button>
+        <button type="button" class="nav-btn" data-tab="add">검색 · 추가</button>
+        <button type="button" class="nav-btn" data-tab="security">보안 · 백업</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="quickSearchBtn" title="음악 검색" aria-label="음악 검색">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+        <button type="button" class="primary-btn" id="openBuilderBtn">
+          + 맞춤 플레이리스트
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="utility-strip">
+    <div class="container utility-inner">
+      <div class="status-meta" id="statusMeta">
+        <span>보관 0곡</span>
+        <span>·</span>
+        <span>플레이리스트 0개</span>
+        <span>·</span>
+        <span id="cryptoModeLabel">오프라인 IndexedDB 보관</span>
+      </div>
+      <div class="utility-controls">
+        <button type="button" class="secondary-btn" id="themeToggleBtn">라이트 모드</button>
+        <label class="secondary-btn" style="gap:6px;">
+          <span>강조색</span>
+          <input type="color" id="accentPicker" value="#3B82F6" style="width:20px;height:20px;border:none;padding:0;background:transparent;cursor:pointer;" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <main class="container page-main" id="appRoot"></main>
+
+  <div class="toast" id="toastBanner" role="status"></div>
+
+  <!-- Player Bar -->
+  <footer class="player-bar hidden" id="playerBar">
+    <div class="player-inner">
+      <div class="seek-row">
+        <span id="curTimeLabel">0:00</span>
+        <input type="range" id="seekRange" min="0" max="100" value="0" style="flex:1;" aria-label="재생 위치" />
+        <span id="durLabel">0:00</span>
+      </div>
+      <div class="player-controls-row">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+          <img id="playerCover" class="thumb-sm" alt="" />
+          <div style="min-width:0;">
+            <div id="playerTitle" class="ellipsis" style="font-size:13.5px;font-weight:700;">재생 중인 곡 없음</div>
+            <div id="playerArtist" class="ellipsis" style="font-size:12px;color:var(--text-muted);">-</div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="secondary-btn" id="shuffleBtn" title="셔플">셔플</button>
+          <button type="button" class="icon-btn" id="prevBtn" title="이전 곡" aria-label="이전 곡">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+          </button>
+          <button type="button" class="primary-btn" id="playPauseBtn" style="width:42px;justify-content:center;padding:0;" aria-label="재생/일시정지">
+            ▶
+          </button>
+          <button type="button" class="icon-btn" id="nextBtn" title="다음 곡" aria-label="다음 곡">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+          </button>
+          <button type="button" class="secondary-btn" id="repeatBtn" title="반복">반복</button>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="speedSelect" class="secondary-btn" aria-label="재생 속도" style="padding:4px 8px;">
+            <option value="0.5">0.5x</option>
+            <option value="0.75">0.75x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2.0x</option>
+          </select>
+          <input type="range" id="volumeRange" min="0" max="1" step="0.05" value="0.85" style="width:76px;" aria-label="볼륨" />
+          <button type="button" class="secondary-btn" id="lyricsBtn">가사</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Playlist Builder Modal -->
+  <div class="modal-backdrop" id="builderModal">
+    <div class="modal-box stack">
+      <div class="row-between">
+        <h3 style="margin:0;font-family:var(--font-display);font-size:18px;">맞춤 플레이리스트 제작</h3>
+        <button type="button" class="secondary-btn" id="closeBuilderBtn">닫기</button>
+      </div>
+      <div class="stack">
+        <label style="font-size:12px;color:var(--text-muted);">플레이리스트 이름
+          <input id="builderName" class="input" placeholder="예: 새벽 드라이브 시티팝" style="margin-top:6px;" />
+        </label>
+        <label style="font-size:12px;color:var(--text-muted);">분위기 · 테마 · 아티스트 입력
+          <input id="builderTheme" class="input" placeholder="예: 행복한 기분 제이팝, 보컬로이드 신곡, 잔잔한 재즈" style="margin-top:6px;" />
+        </label>
+        <label style="font-size:12px;color:var(--text-muted);">추천 곡 수 (1~20곡)
+          <input id="builderCount" type="number" min="1" max="20" value="10" class="input" style="margin-top:6px;" />
+        </label>
+        <button type="button" class="primary-btn" id="createPlaylistSubmitBtn" style="justify-content:center;width:100%;">
+          실시간 탐색 후 플레이리스트 생성
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lyrics Modal -->
+  <div class="modal-backdrop" id="lyricsModal">
+    <div class="modal-box stack" style="max-width:640px;">
+      <div class="row-between">
+        <div>
+          <h3 id="lyricsHeaderTitle" style="margin:0;font-size:17px;">실시간 가사</h3>
+          <p id="lyricsHeaderSub" style="margin:3px 0 0;font-size:12px;color:var(--text-muted);"></p>
+        </div>
+        <button type="button" class="secondary-btn" id="closeLyricsBtn">닫기</button>
+      </div>
+      <div id="lyricsBody" style="max-height:56vh;overflow-y:auto;padding:8px 4px;line-height:1.9;font-size:15px;"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const MOODS = [
+        { id: 'all', label: '전체', subtitle: '지금 인기 있는 대표 트랙 · 다양한 추천곡', query: 'top hits 2026 kpop pop' },
+        { id: 'latest', label: '최신', subtitle: '발매일 기준 2개월 미만 · 따끈한 신곡만', query: 'new release 2026 kpop pop jpop' },
+        { id: 'podcast', label: '팟캐스트', subtitle: '어쿠스틱 라이브 · 라디오 감성 토크 믹스', query: 'acoustic live session radio chill' },
+        { id: 'happy', label: '행복한 기분', subtitle: '미소 지어지는 밝고 경쾌한 사운드', query: 'happy upbeat cheerful feel good' },
+        { id: 'workout', label: '운동', subtitle: '러닝과 웨이트에 어울리는 강한 비트', query: 'workout gym high energy beat' },
+        { id: 'energy', label: '에너지 충전', subtitle: '텐션을 끌어올리는 업템포 팝 & 록', query: 'energetic hype anthem uplifting' },
+        { id: 'chill', label: '휴식', subtitle: '편안하게 쉬면서 듣는 감성 R&B', query: 'chill relax mellow indie' },
+        { id: 'commute', label: '출퇴근길', subtitle: '산뜻한 밴드 사운드와 시티팝', query: 'morning drive breezy pop' },
+        { id: 'focus', label: '집중', subtitle: '공부와 작업 몰입용 피아노 · 연주곡', query: 'piano instrumental study lofi' },
+        { id: 'romance', label: '로맨스', subtitle: '설레는 순간을 채우는 달달한 러브송', query: 'romantic love ballad sweet' },
+        { id: 'sleep', label: '잠자기', subtitle: '하루 끝을 달래는 잔잔한 자장가 · 발라드', query: 'sleep calm peaceful lullaby' },
+        { id: 'sad', label: '슬픔', subtitle: '혼자 조용히 빠져드는 깊은 이별 발라드', query: 'sad emotional heartbreak ballad' },
+        { id: 'party', label: '파티', subtitle: '분위기를 띄우는 신나는 댄스 · 페스티벌', query: 'party dance club festival' },
+      ];
+
+      const GENRES = [
+        { id: 'all', label: '전체 장르', subtitle: '모든 장르 베스트', query: '' },
+        { id: 'genre_pop', label: '팝 · Pop', subtitle: '글로벌 차트 인기 팝', query: 'pop hits' },
+        { id: 'genre_jpop', label: '제이팝 · J-Pop', subtitle: 'YOASOBI · Kenshi Yonezu · Ado · Fujii Kaze', query: 'jpop japanese' },
+        { id: 'genre_vocaloid', label: '보컬로이드', subtitle: '하츠네 미쿠 · DECO*27 · 피노키오피 · 메스머라이저', query: 'vocaloid hatsune miku deco27' },
+        { id: 'genre_punk', label: '펑크 · 록', subtitle: '시원한 기타 리프의 팝 펑크 & 록', query: 'pop punk rock' },
+        { id: 'genre_funk', label: '펑크 · 그루브', subtitle: '베이스 리듬이 살아있는 펑크 & 디스코', query: 'funk disco groove' },
+        { id: 'genre_kpop', label: 'K-Pop', subtitle: '트렌디한 케이팝 대표 히트 트랙', query: 'kpop korean' },
+        { id: 'genre_hiphop', label: '힙합 · 랩', subtitle: '묵직한 비트와 플로우', query: 'hip hop rap' },
+        { id: 'genre_rnb', label: 'R&B · 네오 소울', subtitle: '부드러운 보컬과 소울 그루브', query: 'rnb neo soul' },
+        { id: 'genre_citypop', label: '시티팝 · 레트로', subtitle: '네온 불빛 아래 도심 감성 시티팝', query: 'city pop retro' },
+        { id: 'genre_edm', label: '일렉트로닉 · EDM', subtitle: '신스 사운드와 드롭의 일렉트로닉', query: 'edm electronic house' },
+        { id: 'genre_jazz', label: '재즈 · 어쿠스틱', subtitle: '포근한 보컬 재즈 & 기타 선율', query: 'jazz acoustic vocal' },
+      ];
+
+      const CURATED_QUERIES = {
+        all: ['kpop top hits', 'pop hits', 'yoasobi jpop'],
+        podcast: ['10cm acoustic', 'jazz cafe live', 'acoustic ballad'],
+        happy: ['seventeen fighting', 'pharrell happy', 'mrs green apple'],
+        workout: ['aespa supernova', 'imagine dragons believer', 'le sserafim antifragile'],
+        energy: ['bts dynamite', 'coldplay viva la vida', 'day6 welcome to the show'],
+        chill: ['yerin baek', 'keshi limbo', 'lauv steal the show'],
+        commute: ['day6 time of our life', 'newjeans attention', 'younha event horizon'],
+        focus: ['yiruma river flows in you', 'joe hisaishi', 'lofi chill beats'],
+        romance: ['melomance love maybe', 'iu through the night', 'ed sheeran perfect'],
+        sleep: ['iu lullaby', 'debussy clair de lune', 'lee hi breathe'],
+        sad: ['park hyo shin wild flower', 'adele someone like you', 'kenshi yonezu lemon'],
+        party: ['bruno mars uptown funk', 'dua lipa levitating', 'psy gangnam style'],
+        genre_pop: ['the weeknd', 'taylor swift', 'dua lipa'],
+        genre_jpop: ['yoasobi', 'kenshi yonezu', 'fujii kaze'],
+        genre_vocaloid: ['deco 27 hatsune miku', 'kanaria vocaloid', 'pinocchiop miku'],
+        genre_punk: ['green day', 'blink 182', 'paramore'],
+        genre_funk: ['earth wind fire', 'jamiroquai', 'bruno mars treasure'],
+        genre_kpop: ['newjeans', 'aespa', 'ive'],
+        genre_hiphop: ['kendrick lamar', 'zico', 'dpr live'],
+        genre_rnb: ['frank ocean', 'sza', 'crush'],
+        genre_citypop: ['mariya takeuchi', 'miki matsubara', 'yukika neon'],
+        genre_edm: ['avicii', 'zedd', 'peggy gou'],
+        genre_jazz: ['chet baker', 'laufey', 'norah jones'],
+      };
+
+      const CACHE_STORAGE_KEY = 'sona_standalone_cache_v1';
+      function readLocalDiscoverCache() {
+        try {
+          const raw = localStorage.getItem(CACHE_STORAGE_KEY);
+          if (!raw) return {};
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') return {};
+          const now = Date.now();
+          const out = {};
+          for (const [k, entry] of Object.entries(parsed)) {
+            if (!entry || !Array.isArray(entry.items) || !entry.items.length) continue;
+            const ttlMs = k.startsWith('latest__') ? 2 * 60 * 60 * 1000 : 4 * 60 * 60 * 1000;
+            if (now - (Number(entry.savedAt) || 0) <= ttlMs) {
+              out[k] = entry.items;
+            }
+          }
+          return out;
+        } catch {
+          return {};
+        }
+      }
+      function writeLocalDiscoverCache(cacheMap) {
+        try {
+          const existing = JSON.parse(localStorage.getItem(CACHE_STORAGE_KEY) || '{}') || {};
+          const now = Date.now();
+          for (const [k, items] of Object.entries(cacheMap)) {
+            if (Array.isArray(items) && items.length) {
+              existing[k] = { savedAt: now, items: items.slice(0, 10) };
+            }
+          }
+          const keys = Object.keys(existing);
+          if (keys.length > 28) {
+            keys.sort((a, b) => (existing[a]?.savedAt || 0) - (existing[b]?.savedAt || 0));
+            for (const oldKey of keys.slice(0, keys.length - 28)) delete existing[oldKey];
+          }
+          localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(existing));
+        } catch {}
+      }
+
+      const state = {
+        tab: 'home',
+        mood: 'all',
+        genre: 'all',
+        theme: localStorage.getItem('sona_theme') || 'dark',
+        accent: localStorage.getItem('sona_accent') || '#3B82F6',
+        apiBaseUrl: (localStorage.getItem('sona_api_base_url') || '').replace(/\/+$/, ''),
+        apiStatus: window.location.protocol === 'file:' ? 'standalone' : 'auto',
+        tracks: [],
+        playlists: [],
+        activePlaylistId: null,
+        discoverCache: readLocalDiscoverCache(),
+        discoverLoading: false,
+        searchResults: [],
+        searchQuery: '',
+        searchLoading: false,
+        queueIds: [],
+        currentTrackId: null,
+        isPlaying: false,
+        shuffle: false,
+        repeat: false,
+        lyricsLines: [],
+        lyricsPlain: '',
+        lyricsTrackId: null,
+        passcodeHash: localStorage.getItem('sona_passcode_hash') || '',
+        locked: false,
+      };
+
+      const audio = new Audio();
+      audio.volume = 0.85;
+      let objectUrls = {};
+
+      // IndexedDB Store (works on BOTH file:// and https:// without crashing if crypto.subtle is unavailable on file://)
+      const DB_NAME = 'sona_standalone_vault_v1';
+      function openDb() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+            if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async function dbGet(store, key) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(store, 'readonly');
+          const req = tx.objectStore(store).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async function dbPut(store, key, val) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(store, 'readwrite');
+          const req = tx.objectStore(store).put(val, key);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async function dbDel(store, key) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(store, 'readwrite');
+          const req = tx.objectStore(store).delete(key);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async function dbClearAll() {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(['kv', 'blobs'], 'readwrite');
+          tx.objectStore('kv').clear();
+          tx.objectStore('blobs').clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      // Utilities
+      function esc(str) {
+        return String(str || '').replace(/[&<>"']/g, (m) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[m]));
+      }
+      function fmtDur(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      }
+      function fallbackCover(seed) {
+        let h = 0;
+        for (let i = 0; i < (seed || '').length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+        const hues = [215, 255, 330, 165, 28];
+        const hue = hues[h % hues.length];
+        return `data:image/svg+xml;utf8,${encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="hsl(${hue},78%,52%)"/><stop offset="100%" stop-color="hsl(${(hue+45)%360},65%,18%)"/></linearGradient></defs><rect width="300" height="300" fill="url(#g)"/><circle cx="150" cy="150" r="64" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="10"/><circle cx="150" cy="150" r="18" fill="rgba(255,255,255,0.8)"/></svg>`
+        )}`;
+      }
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toastBanner');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 3800);
+      }
+
+      // JSONP helper (works on BOTH file:// double-click AND https:// Vercel)
+      let jsonpSeq = 0;
+      function fetchJsonp(url) {
+        return new Promise((resolve, reject) => {
+          const cbName = `__sonaJsonp_${Date.now()}_${++jsonpSeq}`;
+          const script = document.createElement('script');
+          const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error('응답 시간이 초과되었습니다.'));
+          }, 8000);
+          function cleanup() {
+            clearTimeout(timer);
+            try { delete window[cbName]; } catch { window[cbName] = undefined; }
+            if (script.parentNode) script.parentNode.removeChild(script);
+          }
+          window[cbName] = (data) => {
+            cleanup();
+            resolve(data);
+          };
+          script.onerror = () => {
+            cleanup();
+            reject(new Error('네트워크 요청에 실패했습니다.'));
+          };
+          const sep = url.includes('?') ? '&' : '?';
+          script.src = `${url}${sep}output=jsonp&callback=${cbName}`;
+          document.head.appendChild(script);
+        });
+      }
+
+      function mapDeezerTrack(raw, extraAgeText) {
+        if (!raw || !raw.title) return null;
+        return {
+          id: `dz-${raw.id}`,
+          deezerId: raw.id,
+          title: raw.title_short || raw.title,
+          artist: raw.artist?.name || 'Unknown Artist',
+          album: raw.album?.title || 'Music',
+          artworkUrl: raw.album?.cover_big || raw.album?.cover_medium || fallbackCover(raw.title),
+          durationSec: Number(raw.duration) || 180,
+          previewUrl: raw.preview || '',
+          externalUrl: raw.link || '',
+          publishedText: extraAgeText || '',
+        };
+      }
+
+      function formatAgeDaysKo(days) {
+        if (days <= 0) return '오늘';
+        if (days < 7) return `${days}일 전`;
+        if (days < 30) return `${Math.floor(days / 7)}주 전`;
+        return '1개월 전';
+      }
+
+      function getApiUrl(path) {
+        if (state.apiBaseUrl) return `${state.apiBaseUrl}${path}`;
+        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') return path;
+        return null;
+      }
+
+      async function fetchBackendApiJson(path, options) {
+        const url = getApiUrl(path);
+        if (!url) return null;
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5500);
+          const resp = await fetch(url, { ...(options || {}), signal: controller.signal });
+          clearTimeout(timer);
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          if (data && typeof data === 'object') {
+            state.apiStatus = 'connected';
+          }
+          return data;
+        } catch {
+          return null;
+        }
+      }
+
+      async function fetchCategoryTracks(moodId, genreId, forceRefresh) {
+        const key = `${moodId}__${genreId}`;
+        if (!forceRefresh && state.discoverCache[key]?.length >= 6) {
+          return state.discoverCache[key];
+        }
+
+        const apiData = await fetchBackendApiJson(
+          `/api/home-category-tracks?mood=${encodeURIComponent(moodId)}&genre=${encodeURIComponent(genreId)}${forceRefresh ? '&refresh=1' : ''}`
+        );
+        if (Array.isArray(apiData?.tracks) && apiData.tracks.length > 0) {
+          const clean = apiData.tracks.filter((x) => x && x.previewUrl).slice(0, 10);
+          if (clean.length > 0) {
+            state.discoverCache[key] = clean;
+            writeLocalDiscoverCache({ [key]: clean });
+            return clean;
+          }
+        }
+
+        const results = [];
+        const seen = new Set();
+        const pushUnique = (item) => {
+          if (!item || !item.previewUrl) return;
+          const k = `${item.title} ${item.artist}`.toLowerCase().replace(/[^a-z0-9가-힣ぁ-んァ-ヶ一-龠]/g, '');
+          if (!k || seen.has(k)) return;
+          seen.add(k);
+          results.push(item);
+        };
+
+        if (moodId === 'latest') {
+          // Enforce < 2 months (< 60 days) release_date via Deezer playlists + track date verification
+          const genreObj = GENRES.find((g) => g.id === genreId);
+          const plQuery = genreId === 'all'
+            ? 'new releases 2026 kpop pop'
+            : `new ${genreObj?.query || genreId.replace(/^genre_/, '')} 2026`;
+          const cutoffMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
+
+          try {
+            const plData = await fetchJsonp(`https://api.deezer.com/search/playlist?q=${encodeURIComponent(plQuery)}&limit=4`);
+            const playlists = plData?.data || [];
+            const batches = await Promise.allSettled(
+              playlists.slice(0, 3).map((pl) => fetchJsonp(`https://api.deezer.com/playlist/${pl.id}/tracks?limit=25`))
+            );
+            const candidates = [];
+            for (const b of batches) {
+              if (b.status === 'fulfilled' && Array.isArray(b.value?.data)) {
+                candidates.push(...b.value.data);
+              }
+            }
+            if (forceRefresh) candidates.sort(() => Math.random() - 0.5);
+            else candidates.sort((a, b) => (b.time_add || 0) - (a.time_add || 0));
+
+            // Check actual track release_date for top 18 candidates in parallel
+            const detailed = await Promise.allSettled(
+              candidates.slice(0, 18).map((c) => fetchJsonp(`https://api.deezer.com/track/${c.id}`))
+            );
+            for (const d of detailed) {
+              if (d.status !== 'fulfilled' || !d.value?.release_date) continue;
+              const relMs = Date.parse(d.value.release_date);
+              if (!Number.isFinite(relMs) || relMs < cutoffMs) continue;
+              const ageDays = Math.max(0, Math.floor((Date.now() - relMs) / 86400000));
+              if (ageDays >= 60) continue;
+              pushUnique(mapDeezerTrack(d.value, formatAgeDaysKo(ageDays)));
+              if (results.length >= 10) break;
+            }
+          } catch {}
+
+          // Fallback to playlist time_add < 60d if release_date sparse
+          if (results.length < 6) {
+            try {
+              const genreObj2 = GENRES.find((g) => g.id === genreId);
+              const q = genreId === 'all' ? 'new music friday' : `${genreObj2?.query || ''} 2026`;
+              const sr = await fetchJsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=20`);
+              for (const raw of sr?.data || []) {
+                pushUnique(mapDeezerTrack(raw, '최근 신곡'));
+                if (results.length >= 10) break;
+              }
+            } catch {}
+          }
+        } else {
+          const queries = [];
+          const moodObj = MOODS.find((m) => m.id === moodId);
+          const genreObj = GENRES.find((g) => g.id === genreId);
+
+          if (moodId !== 'all' && genreId !== 'all') {
+            queries.push(`${moodObj?.query || ''} ${genreObj?.query || ''}`.trim());
+            queries.push(`${genreObj?.query || ''} ${moodObj?.label || ''}`.trim());
+          } else {
+            const targetKey = genreId !== 'all' ? genreId : moodId;
+            const curated = CURATED_QUERIES[targetKey];
+            if (curated) queries.push(...curated);
+            else queries.push(genreObj?.query || moodObj?.query || 'top hits');
+          }
+
+          if (moodId === 'all' && genreId === 'all') {
+            try {
+              const chart = await fetchJsonp('https://api.deezer.com/chart/0/tracks?limit=15');
+              for (const raw of chart?.data || []) pushUnique(mapDeezerTrack(raw));
+            } catch {}
+          }
+
+          const batches = await Promise.allSettled(
+            queries.slice(0, 3).map((q) => fetchJsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=8`))
+          );
+          const rawPool = [];
+          for (const b of batches) {
+            if (b.status === 'fulfilled' && Array.isArray(b.value?.data)) rawPool.push(...b.value.data);
+          }
+          if (forceRefresh) rawPool.sort(() => Math.random() - 0.5);
+          for (const raw of rawPool) {
+            pushUnique(mapDeezerTrack(raw));
+            if (results.length >= 10) break;
+          }
+        }
+
+        if (results.length > 0) {
+          state.discoverCache[key] = results.slice(0, 10);
+          writeLocalDiscoverCache({ [key]: state.discoverCache[key] });
+        }
+        return results.slice(0, 10);
+      }
+
+      async function saveVaultData() {
+        await dbPut('kv', 'tracks', state.tracks);
+        await dbPut('kv', 'playlists', state.playlists);
+        updateStatusMeta();
+      }
+
+      async function saveAndPlayCandidate(cand) {
+        const existing = state.tracks.find(
+          (t) => t.title.toLowerCase() === cand.title.toLowerCase() && t.artist.toLowerCase() === cand.artist.toLowerCase()
+        );
+        if (existing) {
+          playTrack(existing.id, state.tracks.map((t) => t.id));
+          return;
+        }
+        const track = {
+          id: `trk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: cand.title,
+          artist: cand.artist,
+          album: cand.album || 'Music',
+          artworkUrl: cand.artworkUrl || fallbackCover(cand.title),
+          durationSec: cand.durationSec || 30,
+          previewUrl: cand.previewUrl || '',
+          externalUrl: cand.externalUrl || '',
+          addedAt: Date.now(),
+          localFile: false,
+        };
+        state.tracks.unshift(track);
+        await saveVaultData();
+        showToast(`"${track.title}" 곡을 보관함에 저장하고 재생합니다.`);
+        playTrack(track.id, state.tracks.map((t) => t.id));
+        render();
+      }
+
+      async function playTrack(trackId, queueIds) {
+        const tr = state.tracks.find((t) => t.id === trackId);
+        if (!tr) return;
+        if (Array.isArray(queueIds) && queueIds.length > 0) state.queueIds = queueIds;
+        else if (!state.queueIds.includes(trackId)) state.queueIds = state.tracks.map((t) => t.id);
+
+        state.currentTrackId = tr.id;
+        document.getElementById('playerBar').classList.remove('hidden');
+        document.getElementById('playerCover').src = tr.artworkUrl || fallbackCover(tr.title);
+        document.getElementById('playerTitle').textContent = tr.title;
+        document.getElementById('playerArtist').textContent = tr.artist;
+
+        let src = tr.previewUrl || '';
+        if (tr.localFile) {
+          if (!objectUrls[tr.id]) {
+            const blob = await dbGet('blobs', tr.id);
+            if (blob instanceof Blob) {
+              objectUrls[tr.id] = URL.createObjectURL(blob);
+            }
+          }
+          src = objectUrls[tr.id] || '';
+        }
+
+        if (!src) {
+          showToast('재생 가능한 오디오 소스가 없습니다.');
+          return;
+        }
+        audio.src = src;
+        audio.playbackRate = Number(document.getElementById('speedSelect').value) || 1;
+        try {
+          await audio.play();
+          state.isPlaying = true;
+        } catch {
+          state.isPlaying = false;
+          showToast('재생 버튼을 눌러 시작해 주세요.');
+        }
+        updatePlayerButtons();
+        render();
+      }
+
+      function playNext(dir) {
+        if (!state.queueIds.length || !state.currentTrackId) return;
+        if (state.repeat && dir === 1) {
+          audio.currentTime = 0;
+          void audio.play();
+          return;
+        }
+        let idx = state.queueIds.indexOf(state.currentTrackId);
+        if (state.shuffle && state.queueIds.length > 1) {
+          let nextIdx = idx;
+          while (nextIdx === idx) nextIdx = Math.floor(Math.random() * state.queueIds.length);
+          idx = nextIdx;
+        } else {
+          idx = (idx + dir + state.queueIds.length) % state.queueIds.length;
+        }
+        void playTrack(state.queueIds[idx], state.queueIds);
+      }
+
+      function updatePlayerButtons() {
+        document.getElementById('playPauseBtn').textContent = state.isPlaying ? '⏸' : '▶';
+        document.getElementById('shuffleBtn').style.borderColor = state.shuffle ? 'var(--accent)' : 'var(--border)';
+        document.getElementById('repeatBtn').style.borderColor = state.repeat ? 'var(--accent)' : 'var(--border)';
+      }
+
+      audio.addEventListener('timeupdate', () => {
+        const cur = audio.currentTime || 0;
+        const dur = audio.duration || 0;
+        document.getElementById('curTimeLabel').textContent = fmtDur(cur);
+        document.getElementById('durLabel').textContent = fmtDur(dur);
+        const seek = document.getElementById('seekRange');
+        if (dur > 0) seek.value = String((cur / dur) * 100);
+        syncActiveLyricLine(cur);
+      });
+      audio.addEventListener('ended', () => playNext(1));
+      audio.addEventListener('play', () => { state.isPlaying = true; updatePlayerButtons(); });
+      audio.addEventListener('pause', () => { state.isPlaying = false; updatePlayerButtons(); });
+
+      // Lyrics via LRCLIB (CORS enabled)
+      function parseLrc(lrc) {
+        const lines = [];
+        for (const raw of (lrc || '').split('\n')) {
+          const m = raw.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+          if (m) {
+            lines.push({ timeSec: Number(m[1]) * 60 + Number(m[2]), text: m[3] || '♪' });
+          }
+        }
+        return lines;
+      }
+      function syncActiveLyricLine(curSec) {
+        if (!document.getElementById('lyricsModal').classList.contains('open')) return;
+        if (!state.lyricsLines.length) return;
+        let activeIdx = 0;
+        for (let i = 0; i < state.lyricsLines.length; i++) {
+          if (state.lyricsLines[i].timeSec <= curSec + 0.2) activeIdx = i;
+        }
+        const nodes = document.querySelectorAll('#lyricsBody .lrc-line');
+        nodes.forEach((n, idx) => {
+          n.style.color = idx === activeIdx ? 'var(--accent)' : 'var(--text-muted)';
+          n.style.fontWeight = idx === activeIdx ? '700' : '400';
+        });
+      }
+      async function openLyricsForCurrent() {
+        const tr = state.tracks.find((t) => t.id === state.currentTrackId);
+        if (!tr) return showToast('먼저 곡을 재생해 주세요.');
+        document.getElementById('lyricsHeaderTitle').textContent = tr.title;
+        document.getElementById('lyricsHeaderSub').textContent = tr.artist;
+        const body = document.getElementById('lyricsBody');
+        body.innerHTML = '<p style="color:var(--text-muted);">가사를 불러오는 중...</p>';
+        document.getElementById('lyricsModal').classList.add('open');
+
+        try {
+          let hit = await fetchBackendApiJson(
+            `/api/lyrics?title=${encodeURIComponent(tr.title)}&artist=${encodeURIComponent(tr.artist)}`
+          );
+          if (!hit || (!hit.syncedLyrics && !hit.plainLyrics)) {
+            const resp = await fetch(`https://lrclib.net/api/search?track_name=${encodeURIComponent(tr.title)}&artist_name=${encodeURIComponent(tr.artist)}`);
+            const list = resp.ok ? await resp.json() : [];
+            hit = Array.isArray(list) ? (list.find((x) => x.syncedLyrics) || list[0]) : null;
+          }
+          if (hit?.syncedLyrics) {
+            state.lyricsLines = parseLrc(hit.syncedLyrics);
+            body.innerHTML = state.lyricsLines.map((l) => `<div class="lrc-line" data-time="${l.timeSec}" style="cursor:pointer;">${esc(l.text)}</div>`).join('');
+            body.querySelectorAll('.lrc-line').forEach((el) => {
+              el.addEventListener('click', () => {
+                audio.currentTime = Number(el.dataset.time) || 0;
+              });
+            });
+          } else if (hit?.plainLyrics) {
+            state.lyricsLines = [];
+            body.innerHTML = `<pre style="white-space:pre-wrap;font-family:inherit;margin:0;">${esc(hit.plainLyrics)}</pre>`;
+          } else {
+            state.lyricsLines = [];
+            body.innerHTML = '<p style="color:var(--text-muted);">등록된 가사를 찾지 못했습니다.</p>';
+          }
+        } catch {
+          body.innerHTML = '<p style="color:var(--text-muted);">가사 검색 중 오류가 발생했습니다.</p>';
+        }
+      }
+
+      // Theme & Status
+      function applyTheme() {
+        document.documentElement.classList.toggle('dark', state.theme === 'dark');
+        document.documentElement.style.setProperty('--accent', state.accent);
+        document.getElementById('themeToggleBtn').textContent = state.theme === 'dark' ? '라이트 모드' : '다크 모드';
+        document.getElementById('accentPicker').value = state.accent;
+      }
+      function updateStatusMeta() {
+        const cryptoLabel = (window.crypto?.subtle && window.isSecureContext)
+          ? 'AES-256-GCM 오프라인 보관'
+          : '로컬 브라우저 오프라인 보관';
+        document.getElementById('statusMeta').innerHTML = `
+          <span>보관 ${state.tracks.length}곡</span><span>·</span>
+          <span>플레이리스트 ${state.playlists.length}개</span><span>·</span>
+          <span>${cryptoLabel}</span>
+        `;
+      }
+
+      // Render Views
+      function renderCard(cand) {
+        const saved = state.tracks.find(
+          (t) => t.title.toLowerCase() === cand.title.toLowerCase() && t.artist.toLowerCase() === cand.artist.toLowerCase()
+        );
+        const isCurrent = Boolean(saved && state.currentTrackId === saved.id);
+        const metaRight = saved ? '보관됨' : (cand.publishedText ? `${cand.publishedText} · ${fmtDur(cand.durationSec)}` : fmtDur(cand.durationSec));
+        return `
+          <button type="button" class="track-card ${isCurrent ? 'playing' : ''}" data-cand='${esc(JSON.stringify(cand))}'>
+            <img src="${esc(saved?.artworkUrl || cand.artworkUrl || fallbackCover(cand.title))}" alt="${esc(cand.title)}" loading="lazy" />
+            <div class="track-grad"></div>
+            <div class="track-play-badge">${isCurrent && state.isPlaying ? '⏸' : '▶'}</div>
+            <div class="track-info">
+              <p class="track-title">${esc(cand.title)}</p>
+              <p class="track-meta">${esc(cand.artist)} · ${esc(metaRight)}</p>
+            </div>
+          </button>
+        `;
+      }
+
+      function renderHome() {
+        const moodObj = MOODS.find((m) => m.id === state.mood) || MOODS[0];
+        const genreObj = GENRES.find((g) => g.id === state.genre) || GENRES[0];
+        const key = `${moodObj.id}__${genreObj.id}`;
+        const items = state.discoverCache[key] || [];
+        const heading = (moodObj.id !== 'all' && genreObj.id !== 'all')
+          ? `${moodObj.label} · ${genreObj.label} 추천곡`
+          : genreObj.id !== 'all'
+            ? `${genreObj.label} 추천곡`
+            : moodObj.id !== 'all'
+              ? `${moodObj.label} 추천곡`
+              : '전체 · 빠른 선곡';
+        const sub = (moodObj.id !== 'all' && genreObj.id !== 'all')
+          ? `${moodObj.label} 분위기에 어울리는 ${genreObj.label} 맞춤 추천`
+          : genreObj.id !== 'all' ? genreObj.subtitle : moodObj.subtitle;
+
+        return `
+          <section class="stack" style="gap:10px;">
+            <div class="filter-row">
+              <span class="filter-label">기분</span>
+              ${MOODS.map((m) => `<button type="button" class="chip ${m.id === state.mood ? 'active' : ''}" data-mood="${m.id}">${esc(m.label)}</button>`).join('')}
+            </div>
+            <div class="filter-row">
+              <span class="filter-label">장르</span>
+              ${GENRES.map((g) => `<button type="button" class="chip genre ${g.id === state.genre ? 'active' : ''}" data-genre="${g.id}">${esc(g.label)}</button>`).join('')}
+            </div>
+          </section>
+
+          <section>
+            <div class="sec-head">
+              <div>
+                <p class="sec-sub">${esc(sub)}</p>
+                <h2 class="sec-title">${esc(heading)}</h2>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="secondary-btn" id="refreshSelectionBtn">새로 추천</button>
+                <button type="button" class="secondary-btn" id="refreshAllBtn">전체 새로고침</button>
+              </div>
+            </div>
+            ${state.discoverLoading && items.length === 0
+              ? `<div class="cards-grid">${Array.from({length: 5}).map(() => '<div class="skeleton"></div>').join('')}</div>`
+              : `<div class="cards-grid">${items.map(renderCard).join('')}</div>`
+            }
+          </section>
+
+          ${MOODS.filter((m) => m.id !== 'all' && !(state.genre === 'all' && m.id === state.mood)).slice(0, 5).map((m) => {
+            const list = state.discoverCache[`${m.id}__all`] || [];
+            if (!list.length) return '';
+            return `
+              <section>
+                <div class="sec-head">
+                  <div>
+                    <p class="sec-sub">${esc(m.subtitle)}</p>
+                    <h2 class="sec-title" style="font-size:18px;">${esc(m.label)}</h2>
+                  </div>
+                  <button type="button" class="secondary-btn" data-jump-mood="${m.id}">더보기</button>
+                </div>
+                <div class="shelf-scroll">${list.slice(0, 6).map(renderCard).join('')}</div>
+              </section>
+            `;
+          }).join('')}
+
+          ${GENRES.filter((g) => ['genre_vocaloid', 'genre_jpop', 'genre_kpop', 'genre_pop', 'genre_citypop', 'genre_rnb'].includes(g.id) && g.id !== state.genre).map((g) => {
+            const list = state.discoverCache[`all__${g.id}`] || [];
+            if (!list.length) return '';
+            return `
+              <section>
+                <div class="sec-head">
+                  <div>
+                    <p class="sec-sub">${esc(g.subtitle)}</p>
+                    <h2 class="sec-title" style="font-size:18px;">${esc(g.label)}</h2>
+                  </div>
+                  <button type="button" class="secondary-btn" data-jump-genre="${g.id}">더보기</button>
+                </div>
+                <div class="shelf-scroll">${list.slice(0, 6).map(renderCard).join('')}</div>
+              </section>
+            `;
+          }).join('')}
+        `;
+      }
+
+      function renderPlaylists() {
+        if (!state.playlists.length) {
+          return `
+            <div class="panel stack" style="align-items:flex-start;">
+              <h2 class="sec-title">맞춤 플레이리스트</h2>
+              <p class="sec-sub">원하는 분위기나 아티스트를 입력하면 즉시 플레이리스트를 구성합니다.</p>
+              <button type="button" class="primary-btn" id="plEmptyCreateBtn">+ 첫 플레이리스트 만들기</button>
+            </div>
+          `;
+        }
+        const active = state.playlists.find((p) => p.id === state.activePlaylistId) || state.playlists[0];
+        const plTracks = active.trackIds.map((id) => state.tracks.find((t) => t.id === id)).filter(Boolean);
+        return `
+          <div class="stack">
+            <div class="row-between">
+              <h2 class="sec-title">맞춤 플레이리스트 (${state.playlists.length})</h2>
+              <button type="button" class="primary-btn" id="plNewBtn">+ 새 플레이리스트</button>
+            </div>
+            <div class="filter-row">
+              ${state.playlists.map((p) => `<button type="button" class="chip ${p.id === active.id ? 'active' : ''}" data-select-pl="${p.id}">${esc(p.name)} (${p.trackIds.length})</button>`).join('')}
+            </div>
+            <div class="panel stack">
+              <div class="row-between">
+                <div>
+                  <h3 style="margin:0;font-size:18px;">${esc(active.name)}</h3>
+                  <p class="sec-sub">${esc(active.description || '')}</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="primary-btn" id="playActivePlBtn">▶ 전체 재생</button>
+                  <button type="button" class="secondary-btn" id="exportM3uBtn">M3U8 저장</button>
+                  <button type="button" class="secondary-btn" id="deletePlBtn" style="color:var(--danger);">삭제</button>
+                </div>
+              </div>
+              <div class="stack" style="gap:8px;">
+                ${plTracks.map((t) => `
+                  <div class="track-row">
+                    <div class="track-row-left">
+                      <img src="${esc(t.artworkUrl || fallbackCover(t.title))}" class="thumb-sm" alt="" />
+                      <div style="min-width:0;">
+                        <div class="ellipsis" style="font-size:13.5px;font-weight:700;">${esc(t.title)}</div>
+                        <div class="ellipsis" style="font-size:12px;color:var(--text-muted);">${esc(t.artist)} · ${fmtDur(t.durationSec)}</div>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;">
+                      <button type="button" class="secondary-btn" data-play-track="${t.id}">재생</button>
+                      <button type="button" class="secondary-btn" data-remove-from-pl="${t.id}">제외</button>
+                    </div>
+                  </div>
+                `).join('') || '<p class="sec-sub">수록곡이 없습니다.</p>'}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderVault() {
+        return `
+          <div class="stack">
+            <div class="row-between">
+              <div>
+                <h2 class="sec-title">오프라인 MP3 보관함 (${state.tracks.length}곡)</h2>
+                <p class="sec-sub">로컬 MP3·음원 파일을 추가하면 인터넷 없이도 브라우저에서 바로 재생됩니다.</p>
+              </div>
+              <label class="primary-btn" style="cursor:pointer;">
+                + 로컬 MP3 / 오디오 파일 추가
+                <input type="file" id="localAudioInput" accept="audio/*" multiple class="hidden" />
+              </label>
+            </div>
+            <div class="stack" style="gap:8px;">
+              ${state.tracks.map((t) => `
+                <div class="track-row">
+                  <div class="track-row-left">
+                    <img src="${esc(t.artworkUrl || fallbackCover(t.title))}" class="thumb-sm" alt="" />
+                    <div style="min-width:0;">
+                      <div class="ellipsis" style="font-size:13.5px;font-weight:700;">${esc(t.title)}</div>
+                      <div class="ellipsis" style="font-size:12px;color:var(--text-muted);">${esc(t.artist)} · ${t.localFile ? '로컬 오프라인 MP3' : '실시간 미리듣기'} · ${fmtDur(t.durationSec)}</div>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="primary-btn" style="height:34px;" data-play-track="${t.id}">재생</button>
+                    <button type="button" class="secondary-btn" data-del-track="${t.id}" style="color:var(--danger);">삭제</button>
+                  </div>
+                </div>
+              `).join('') || '<div class="panel"><p class="sec-sub">아직 보관된 곡이 없습니다. 홈에서 곡을 클릭하거나 위 버튼으로 로컬 MP3 파일을 추가하세요.</p></div>'}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAdd() {
+        return `
+          <div class="stack">
+            <div class="panel stack">
+              <h2 class="sec-title">음악 검색 및 링크 · URL 추가</h2>
+              <p class="sec-sub">곡명·아티스트 검색, YouTube/Spotify/SoundCloud 공유 링크, 또는 직접 오디오 URL(.mp3, .m4a, .ogg, .wav)을 입력하세요.</p>
+              <form id="searchMusicForm" style="display:flex;gap:8px;">
+                <input id="musicSearchInput" class="input" value="${esc(state.searchQuery)}" placeholder="예: YOASOBI, 하츠네 미쿠, https://youtu.be/..., 혹은 https://...mp3" />
+                <button type="submit" class="primary-btn" style="height:42px;">검색 · 추가</button>
+              </form>
+            </div>
+            ${state.searchLoading ? '<div class="panel"><p class="sec-sub">검색 중...</p></div>' : ''}
+            <div class="stack" style="gap:8px;">
+              ${state.searchResults.map((c) => `
+                <div class="track-row">
+                  <div class="track-row-left">
+                    <img src="${esc(c.artworkUrl)}" class="thumb-sm" alt="" />
+                    <div style="min-width:0;">
+                      <div class="ellipsis" style="font-size:13.5px;font-weight:700;">${esc(c.title)}</div>
+                      <div class="ellipsis" style="font-size:12px;color:var(--text-muted);">${esc(c.artist)} · ${fmtDur(c.durationSec)}</div>
+                    </div>
+                  </div>
+                  <button type="button" class="primary-btn" style="height:34px;" data-cand='${esc(JSON.stringify(c))}'>저장 · 재생</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSecurity() {
+        const apiModeLabel = state.apiStatus === 'connected'
+          ? 'Vercel /api 서버 연결됨'
+          : (state.apiBaseUrl ? `지정 서버(${state.apiBaseUrl}) 대기` : '브라우저 내장 단독 API 모드');
+        return `
+          <div class="stack">
+            <div class="panel stack">
+              <h2 class="sec-title">API 서버 연결 설정 (${esc(apiModeLabel)})</h2>
+              <p class="sec-sub">Vercel에 배포하면 포함된 <code>/api/*.js</code> 서버리스 API가 자동 연결됩니다. 로컬 더블 클릭 실행 시에도 아래에 배포된 URL을 입력하면 동일한 API를 함께 사용할 수 있습니다.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="apiBaseInput" class="input" value="${esc(state.apiBaseUrl)}" placeholder="예: https://your-app.vercel.app (비워 두면 내장 API 사용)" style="max-width:380px;" />
+                <button type="button" class="primary-btn" id="saveApiBaseBtn">API 저장 · 테스트</button>
+                ${state.apiBaseUrl ? '<button type="button" class="secondary-btn" id="resetApiBaseBtn">기본 내장 모드로 전환</button>' : ''}
+              </div>
+            </div>
+            <div class="panel stack">
+              <h2 class="sec-title">보안 잠금 및 보관함 백업</h2>
+              <p class="sec-sub">이 앱은 프레임워크·빌드 서버 없이 단일 index.html 파일로 동작하며, 모든 데이터는 사용자 기기(IndexedDB)에만 저장됩니다.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="passcodeInput" type="password" class="input" placeholder="4자리 이상 잠금 비밀번호 설정" style="max-width:260px;" />
+                <button type="button" class="primary-btn" id="setPasscodeBtn">잠금 설정</button>
+                ${state.passcodeHash ? '<button type="button" class="secondary-btn" id="clearPasscodeBtn">비밀번호 해제</button>' : ''}
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border);">
+                <button type="button" class="secondary-btn" id="exportJsonBtn">플레이리스트 · 메타데이터 백업(JSON)</button>
+                <button type="button" class="secondary-btn" id="wipeVaultBtn" style="color:var(--danger);">보관함 전체 초기화</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        if (state.locked) {
+          document.getElementById('appRoot').innerHTML = `
+            <div class="panel stack" style="max-width:400px;margin:60px auto;">
+              <h2 class="sec-title">보관함 잠금 해제</h2>
+              <p class="sec-sub">설정한 비밀번호를 입력해 주세요.</p>
+              <input id="unlockInput" type="password" class="input" placeholder="비밀번호 입력" />
+              <button type="button" class="primary-btn" id="unlockSubmitBtn" style="justify-content:center;">잠금 해제</button>
+            </div>
+          `;
+          document.getElementById('unlockSubmitBtn').onclick = async () => {
+            const val = document.getElementById('unlockInput').value;
+            if (btoa(unescape(encodeURIComponent(val))) === state.passcodeHash) {
+              state.locked = false;
+              render();
+            } else {
+              showToast('비밀번호가 일치하지 않습니다.');
+            }
+          };
+          return;
+        }
+
+        document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.tab === state.tab);
+        });
+
+        const root = document.getElementById('appRoot');
+        if (state.tab === 'home') root.innerHTML = renderHome();
+        else if (state.tab === 'playlists') root.innerHTML = renderPlaylists();
+        else if (state.tab === 'vault') root.innerHTML = renderVault();
+        else if (state.tab === 'add') root.innerHTML = renderAdd();
+        else root.innerHTML = renderSecurity();
+
+        bindDynamicEvents();
+      }
+
+      function bindDynamicEvents() {
+        document.querySelectorAll('[data-mood]').forEach((el) => {
+          el.onclick = () => { state.mood = el.dataset.mood; void loadHomeSelection(false); };
+        });
+        document.querySelectorAll('[data-genre]').forEach((el) => {
+          el.onclick = () => { state.genre = el.dataset.genre; void loadHomeSelection(false); };
+        });
+        document.querySelectorAll('[data-jump-mood]').forEach((el) => {
+          el.onclick = () => {
+            state.mood = el.dataset.jumpMood;
+            state.genre = 'all';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            void loadHomeSelection(false);
+          };
+        });
+        document.querySelectorAll('[data-jump-genre]').forEach((el) => {
+          el.onclick = () => {
+            state.mood = 'all';
+            state.genre = el.dataset.jumpGenre;
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            void loadHomeSelection(false);
+          };
+        });
+        document.querySelectorAll('[data-cand]').forEach((el) => {
+          el.onclick = () => {
+            const cand = JSON.parse(el.dataset.cand);
+            void saveAndPlayCandidate(cand);
+          };
+        });
+        document.querySelectorAll('[data-play-track]').forEach((el) => {
+          el.onclick = () => void playTrack(el.dataset.playTrack);
+        });
+        document.querySelectorAll('[data-del-track]').forEach((el) => {
+          el.onclick = async () => {
+            const id = el.dataset.delTrack;
+            state.tracks = state.tracks.filter((t) => t.id !== id);
+            state.playlists.forEach((p) => { p.trackIds = p.trackIds.filter((tid) => tid !== id); });
+            await dbDel('blobs', id);
+            await saveVaultData();
+            render();
+          };
+        });
+        document.querySelectorAll('[data-select-pl]').forEach((el) => {
+          el.onclick = () => { state.activePlaylistId = el.dataset.selectPl; render(); };
+        });
+        document.querySelectorAll('[data-remove-from-pl]').forEach((el) => {
+          el.onclick = async () => {
+            const pl = state.playlists.find((p) => p.id === state.activePlaylistId);
+            if (!pl) return;
+            pl.trackIds = pl.trackIds.filter((tid) => tid !== el.dataset.removeFromPl);
+            await saveVaultData();
+            render();
+          };
+        });
+
+        const refSel = document.getElementById('refreshSelectionBtn');
+        if (refSel) refSel.onclick = () => void loadHomeSelection(true);
+        const refAll = document.getElementById('refreshAllBtn');
+        if (refAll) refAll.onclick = () => {
+          state.discoverCache = {};
+          try { localStorage.removeItem(CACHE_STORAGE_KEY); } catch {}
+          void loadHomeSelection(true);
+          void warmShelves();
+        };
+
+        const localInput = document.getElementById('localAudioInput');
+        if (localInput) {
+          localInput.onchange = async (e) => {
+            const files = Array.from(e.target.files || []);
+            for (const f of files) {
+              const id = `loc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              await dbPut('blobs', id, f);
+              state.tracks.unshift({
+                id,
+                title: f.name.replace(/\.[^.]+$/, ''),
+                artist: '로컬 파일',
+                album: '내 기기 오프라인 보관함',
+                artworkUrl: fallbackCover(f.name),
+                durationSec: 180,
+                previewUrl: '',
+                addedAt: Date.now(),
+                localFile: true,
+              });
+            }
+            await saveVaultData();
+            showToast(`${files.length}개 오디오 파일을 보관함에 저장했습니다.`);
+            render();
+          };
+        }
+
+        const searchForm = document.getElementById('searchMusicForm');
+        if (searchForm) {
+          searchForm.onsubmit = async (e) => {
+            e.preventDefault();
+            let q = document.getElementById('musicSearchInput').value.trim();
+            if (!q) return;
+            state.searchQuery = q;
+            if (/^https?:\/\/.+\.(mp3|m4a|ogg|wav|aac)(\?.*)?$/i.test(q)) {
+              const name = decodeURIComponent(q.split('/').pop().split('?')[0] || 'Audio Track').replace(/\.[^.]+$/, '');
+              await saveAndPlayCandidate({
+                id: `url-${Date.now()}`,
+                title: name,
+                artist: '직접 링크 오디오',
+                album: 'URL 스트림',
+                artworkUrl: fallbackCover(name),
+                durationSec: 180,
+                previewUrl: q,
+              });
+              return;
+            }
+            state.searchLoading = true;
+            render();
+            try {
+              if (/^https?:\/\//i.test(q)) {
+                const resolvedApi = await fetchBackendApiJson('/api/resolve-link', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ url: q }),
+                });
+                if (Array.isArray(resolvedApi?.candidates) && resolvedApi.candidates.length > 0) {
+                  if (resolvedApi.query) state.searchQuery = resolvedApi.query;
+                  state.searchResults = resolvedApi.candidates.filter((x) => x && x.previewUrl);
+                  showToast(`API에서 "${state.searchQuery}" 곡 정보를 불러왔습니다.`);
+                  return;
+                }
+                let meta = null;
+                try {
+                  const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(q)}`);
+                  if (res.ok) meta = await res.json();
+                } catch {}
+                if (!meta || !meta.title) {
+                  try {
+                    meta = await fetchJsonp(`https://noembed.com/embed?url=${encodeURIComponent(q)}`);
+                  } catch {}
+                }
+                if (meta && meta.title) {
+                  const cleanedTitle = String(meta.title)
+                    .replace(/\((official|mv|m\/v|music video|lyric video|audio|live|full ver\.?)[^)]*\)/gi, '')
+                    .replace(/\[(official|mv|m\/v|music video|lyric video|audio|live)[^\]]*\]/gi, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                  const cleanedAuthor = String(meta.author_name || '')
+                    .replace(/\s*-\s*topic$/i, '')
+                    .replace(/official$/i, '')
+                    .trim();
+                  q = cleanedAuthor && !cleanedTitle.toLowerCase().includes(cleanedAuthor.toLowerCase())
+                    ? `${cleanedTitle} ${cleanedAuthor}`.trim()
+                    : cleanedTitle;
+                  state.searchQuery = q;
+                  showToast(`링크에서 "${q}" 정보를 추출해 검색합니다.`);
+                } else {
+                  showToast('링크에서 곡 제목을 찾지 못해 곡명으로 직접 검색해 주세요.');
+                  state.searchLoading = false;
+                  render();
+                  return;
+                }
+              }
+              const searchApi = await fetchBackendApiJson(`/api/search-music?q=${encodeURIComponent(q)}`);
+              if (Array.isArray(searchApi?.results) && searchApi.results.length > 0) {
+                state.searchResults = searchApi.results.filter((x) => x && x.previewUrl);
+              } else {
+                const sr = await fetchJsonp(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=15`);
+                state.searchResults = (sr?.data || []).map((r) => mapDeezerTrack(r)).filter((x) => x && x.previewUrl);
+              }
+            } catch {
+              showToast('검색 중 오류가 발생했습니다.');
+            } finally {
+              state.searchLoading = false;
+              render();
+            }
+          };
+        }
+
+        const plNewBtn = document.getElementById('plNewBtn') || document.getElementById('plEmptyCreateBtn');
+        if (plNewBtn) plNewBtn.onclick = () => document.getElementById('builderModal').classList.add('open');
+
+        const playPl = document.getElementById('playActivePlBtn');
+        if (playPl) playPl.onclick = () => {
+          const pl = state.playlists.find((p) => p.id === state.activePlaylistId) || state.playlists[0];
+          if (pl?.trackIds?.length) void playTrack(pl.trackIds[0], pl.trackIds);
+        };
+
+        const expM3u = document.getElementById('exportM3uBtn');
+        if (expM3u) expM3u.onclick = () => {
+          const pl = state.playlists.find((p) => p.id === state.activePlaylistId) || state.playlists[0];
+          if (!pl) return;
+          const lines = ['#EXTM3U'];
+          for (const tid of pl.trackIds) {
+            const t = state.tracks.find((x) => x.id === tid);
+            if (!t) continue;
+            lines.push(`#EXTINF:${Math.round(t.durationSec || 180)},${t.artist} - ${t.title}`);
+            lines.push(t.previewUrl || t.externalUrl || `${t.title}.mp3`);
+          }
+          const blob = new Blob([lines.join('\n')], { type: 'audio/x-mpegurl' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `${pl.name}.m3u8`;
+          a.click();
+        };
+
+        const delPl = document.getElementById('deletePlBtn');
+        if (delPl) delPl.onclick = async () => {
+          state.playlists = state.playlists.filter((p) => p.id !== state.activePlaylistId);
+          state.activePlaylistId = state.playlists[0]?.id || null;
+          await saveVaultData();
+          render();
+        };
+
+        const saveApiBtn = document.getElementById('saveApiBaseBtn');
+        if (saveApiBtn) saveApiBtn.onclick = async () => {
+          const val = document.getElementById('apiBaseInput').value.trim().replace(/\/+$/, '');
+          state.apiBaseUrl = val;
+          if (val) localStorage.setItem('sona_api_base_url', val);
+          else localStorage.removeItem('sona_api_base_url');
+          const health = await fetchBackendApiJson('/api/health');
+          if (health?.ok) {
+            state.apiStatus = 'connected';
+            showToast('API 서버에 정상 연결되었습니다.');
+          } else if (val) {
+            state.apiStatus = 'standalone';
+            showToast('API 응답을 확인하지 못해 내장 브라우저 API 모드로 동작합니다.');
+          } else {
+            state.apiStatus = window.location.protocol === 'file:' ? 'standalone' : 'auto';
+            showToast('내장 브라우저 API 모드로 전환했습니다.');
+          }
+          render();
+        };
+
+        const resetApiBtn = document.getElementById('resetApiBaseBtn');
+        if (resetApiBtn) resetApiBtn.onclick = () => {
+          state.apiBaseUrl = '';
+          state.apiStatus = window.location.protocol === 'file:' ? 'standalone' : 'auto';
+          localStorage.removeItem('sona_api_base_url');
+          showToast('내장 브라우저 API 모드로 전환했습니다.');
+          render();
+        };
+
+        const setPw = document.getElementById('setPasscodeBtn');
+        if (setPw) setPw.onclick = () => {
+          const pw = document.getElementById('passcodeInput').value;
+          if (pw.length < 4) return showToast('4자리 이상 입력해 주세요.');
+          state.passcodeHash = btoa(unescape(encodeURIComponent(pw)));
+          localStorage.setItem('sona_passcode_hash', state.passcodeHash);
+          showToast('보관함 비밀번호를 설정했습니다.');
+          render();
+        };
+
+        const clrPw = document.getElementById('clearPasscodeBtn');
+        if (clrPw) clrPw.onclick = () => {
+          state.passcodeHash = '';
+          localStorage.removeItem('sona_passcode_hash');
+          showToast('비밀번호 잠금을 해제했습니다.');
+          render();
+        };
+
+        const expJson = document.getElementById('exportJsonBtn');
+        if (expJson) expJson.onclick = () => {
+          const blob = new Blob([JSON.stringify({ tracks: state.tracks, playlists: state.playlists }, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'music-vault-backup.json';
+          a.click();
+        };
+
+        const wipeBtn = document.getElementById('wipeVaultBtn');
+        if (wipeBtn) wipeBtn.onclick = async () => {
+          state.tracks = [];
+          state.playlists = [];
+          state.activePlaylistId = null;
+          await dbClearAll();
+          updateStatusMeta();
+          showToast('보관함을 초기화했습니다.');
+          render();
+        };
+      }
+
+      async function loadHomeSelection(forceRefresh) {
+        state.discoverLoading = true;
+        render();
+        try {
+          await fetchCategoryTracks(state.mood, state.genre, forceRefresh);
+        } finally {
+          state.discoverLoading = false;
+          render();
+        }
+      }
+
+      async function warmShelves() {
+        const shelfMoods = ['latest', 'happy', 'chill', 'workout', 'sad'];
+        for (const m of shelfMoods) {
+          await fetchCategoryTracks(m, 'all', false).catch(() => {});
+        }
+        if (state.tab === 'home') render();
+        const shelfGenres = ['genre_vocaloid', 'genre_jpop', 'genre_kpop', 'genre_pop', 'genre_citypop', 'genre_rnb'];
+        for (const g of shelfGenres) {
+          await fetchCategoryTracks('all', g, false).catch(() => {});
+        }
+        if (state.tab === 'home') render();
+      }
+
+      // Global Event Bindings
+      document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
+        btn.onclick = () => { state.tab = btn.dataset.tab; render(); };
+      });
+      document.getElementById('brandLink').onclick = (e) => { e.preventDefault(); state.tab = 'home'; render(); };
+      document.getElementById('quickSearchBtn').onclick = () => { state.tab = 'add'; render(); };
+      document.getElementById('openBuilderBtn').onclick = () => document.getElementById('builderModal').classList.add('open');
+      document.getElementById('closeBuilderBtn').onclick = () => document.getElementById('builderModal').classList.remove('open');
+      document.getElementById('closeLyricsBtn').onclick = () => document.getElementById('lyricsModal').classList.remove('open');
+
+      document.getElementById('themeToggleBtn').onclick = () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('sona_theme', state.theme);
+        applyTheme();
+      };
+      document.getElementById('accentPicker').oninput = (e) => {
+        state.accent = e.target.value;
+        localStorage.setItem('sona_accent', state.accent);
+        applyTheme();
+      };
+
+      document.getElementById('playPauseBtn').onclick = () => {
+        if (!audio.src) return;
+        if (audio.paused) void audio.play();
+        else audio.pause();
+      };
+      document.getElementById('prevBtn').onclick = () => playNext(-1);
+      document.getElementById('nextBtn').onclick = () => playNext(1);
+      document.getElementById('shuffleBtn').onclick = () => { state.shuffle = !state.shuffle; updatePlayerButtons(); };
+      document.getElementById('repeatBtn').onclick = () => { state.repeat = !state.repeat; updatePlayerButtons(); };
+      document.getElementById('seekRange').oninput = (e) => {
+        if (audio.duration) audio.currentTime = (Number(e.target.value) / 100) * audio.duration;
+      };
+      document.getElementById('volumeRange').oninput = (e) => { audio.volume = Number(e.target.value); };
+      document.getElementById('speedSelect').onchange = (e) => {
+        audio.playbackRate = Number(e.target.value) || 1;
+        audio.preservesPitch = true;
+      };
+      document.getElementById('lyricsBtn').onclick = () => void openLyricsForCurrent();
+
+      document.getElementById('createPlaylistSubmitBtn').onclick = async () => {
+        const name = document.getElementById('builderName').value.trim() || '내 맞춤 플레이리스트';
+        const theme = document.getElementById('builderTheme').value.trim() || 'kpop pop hits';
+        const count = Math.min(20, Math.max(1, Number(document.getElementById('builderCount').value) || 10));
+        const btn = document.getElementById('createPlaylistSubmitBtn');
+        btn.disabled = true;
+        btn.textContent = '추천 곡 탐색 중...';
+        try {
+          let found = [];
+          const recApi = await fetchBackendApiJson('/api/recommend-by-theme', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ theme, count }),
+          });
+          if (Array.isArray(recApi?.tracks) && recApi.tracks.length > 0) {
+            found = recApi.tracks.filter((x) => x && x.previewUrl).slice(0, count);
+          } else {
+            const sr = await fetchJsonp(`https://api.deezer.com/search?q=${encodeURIComponent(theme)}&limit=${count}`);
+            found = (sr?.data || []).map((r) => mapDeezerTrack(r)).filter((x) => x && x.previewUrl).slice(0, count);
+          }
+          if (!found.length) {
+            showToast('추천 곡을 찾지 못했습니다. 다른 키워드로 시도해 주세요.');
+            return;
+          }
+          const trackIds = [];
+          for (const c of found) {
+            let match = state.tracks.find((t) => t.title.toLowerCase() === c.title.toLowerCase());
+            if (!match) {
+              match = {
+                id: `trk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                title: c.title,
+                artist: c.artist,
+                album: c.album,
+                artworkUrl: c.artworkUrl,
+                durationSec: c.durationSec,
+                previewUrl: c.previewUrl,
+                externalUrl: c.externalUrl,
+                addedAt: Date.now(),
+                localFile: false,
+              };
+              state.tracks.unshift(match);
+            }
+            trackIds.push(match.id);
+          }
+          const pl = {
+            id: `pl-${Date.now()}`,
+            name,
+            description: theme,
+            trackIds,
+            coverUrl: found[0].artworkUrl,
+            createdAt: Date.now(),
+          };
+          state.playlists.unshift(pl);
+          state.activePlaylistId = pl.id;
+          await saveVaultData();
+          document.getElementById('builderModal').classList.remove('open');
+          state.tab = 'playlists';
+          showToast(`"${pl.name}" 플레이리스트(${trackIds.length}곡)를 생성했습니다.`);
+          render();
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '실시간 탐색 후 플레이리스트 생성';
+        }
+      };
+
+      // Boot
+      (async function init() {
+        applyTheme();
+        try {
+          state.tracks = (await dbGet('kv', 'tracks')) || [];
+          state.playlists = (await dbGet('kv', 'playlists')) || [];
+          state.activePlaylistId = state.playlists[0]?.id || null;
+        } catch {}
+        if (state.passcodeHash) state.locked = true;
+        updateStatusMeta();
+        render();
+        await loadHomeSelection(false);
+        void warmShelves();
+      })();
+    })();
+  </script>
+</body>
+</html>

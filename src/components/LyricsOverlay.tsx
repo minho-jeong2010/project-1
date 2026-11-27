@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  Crosshair,
   ListMusic,
   Loader2,
   Mic2,
@@ -73,6 +74,7 @@ interface LyricsOverlayProps {
   onSelectCandidate: (candidate: LyricCandidateOption) => void;
   onSetLyricLoop: (loop: LyricLoopRange) => void;
   onClearLyricLoop: () => void;
+  onUpdateLyricSync: (trackId: string, syncOffsetSec: number, syncScale: number) => void;
 }
 
 export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
@@ -109,10 +111,14 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   onSelectCandidate,
   onSetLyricLoop,
   onClearLyricLoop,
+  onUpdateLyricSync,
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [syncOffsetSec, setSyncOffsetSec] = useState(0);
+  const [syncOffsetSec, setSyncOffsetSec] = useState(() => lyrics?.syncOffsetSec ?? 0);
+  const [syncScale, setSyncScale] = useState(() => lyrics?.syncScale ?? 1);
+  const [syncPickMode, setSyncPickMode] = useState(false);
   const [userScrolling, setUserScrolling] = useState(false);
 
   // A-B Lyric Section Loop Controls
@@ -124,20 +130,36 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollResumeTimerRef = useRef<number | null>(null);
+  const pinnedSeekRef = useRef<{
+    index: number;
+    targetTime: number;
+    expiresAtMs: number;
+  } | null>(null);
+  const [pinnedSeekTick, setPinnedSeekTick] = useState(0);
 
-  // Reset per-track local controls when track switches
+  // Restore saved per-track sync calibration and reset transient loop UI when track switches
   useEffect(() => {
-    setSyncOffsetSec(0);
+    setSyncOffsetSec(track?.lyrics?.syncOffsetSec ?? 0);
+    setSyncScale(track?.lyrics?.syncScale ?? 1);
+    setSyncPickMode(false);
     setUserScrolling(false);
+    setSyncPanelOpen(false);
     setLoopPanelOpen(false);
     setPickingTarget(null);
     setPendingStartIdx(null);
     setPendingEndIdx(null);
+    pinnedSeekRef.current = null;
     setSearchQuery(track ? `${track.artist} ${track.title}`.trim() : '');
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [track?.id]);
+
+  // Keep sync values aligned when switching lyric candidate
+  useEffect(() => {
+    setSyncOffsetSec(lyrics?.syncOffsetSec ?? 0);
+    setSyncScale(lyrics?.syncScale ?? 1);
+  }, [lyrics?.fetchedAt, lyrics?.syncOffsetSec, lyrics?.syncScale]);
 
   // Keep local pending markers aligned if loop is cleared externally
   useEffect(() => {
@@ -175,29 +197,46 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
     };
   }, []);
 
-  const adjustedTime = currentTime + syncOffsetSec;
+  const safeSyncScale = Math.min(1.45, Math.max(0.65, syncScale || 1));
+  const adjustedTime = currentTime * safeSyncScale + syncOffsetSec;
 
   const activeLineIndex = useMemo(() => {
     if (!lyrics?.synced || lyrics.lines.length === 0) return -1;
+    const pinned = pinnedSeekRef.current;
+    if (
+      pinned &&
+      performance.now() < pinned.expiresAtMs &&
+      Math.abs(currentTime - pinned.targetTime) < 0.25 &&
+      pinned.index >= 0 &&
+      pinned.index < lyrics.lines.length
+    ) {
+      return pinned.index;
+    }
+    // Scale minimal lookahead cleanly with playbackRate so slow speeds never jump early
+    // and fast speeds remain responsive under 60fps updates
+    const syncLeadSec = Math.min(0.06, 0.025 * Math.max(0.25, playbackRate));
     let active = -1;
     for (let i = 0; i < lyrics.lines.length; i++) {
-      if (lyrics.lines[i].timeSec <= adjustedTime + 0.18) {
+      if (lyrics.lines[i].timeSec <= adjustedTime + syncLeadSec) {
         active = i;
       } else {
         break;
       }
     }
     return active;
-  }, [lyrics, adjustedTime]);
+  }, [lyrics, adjustedTime, playbackRate, currentTime, pinnedSeekTick]);
 
-  // Smooth auto-center active lyric line like Spotify & YouTube Music
+  // Smooth auto-center active lyric line (uses instant scroll at >1.5x so scroll never falls behind)
   useEffect(() => {
-    if (!isOpen || !lyrics?.synced || activeLineIndex < 0 || userScrolling) return;
+    if (!isOpen || !lyrics?.synced || activeLineIndex < 0 || userScrolling || syncPickMode) return;
     const el = lineRefs.current[activeLineIndex];
     if (el) {
-      el.scrollIntoView({behavior: 'smooth', block: 'center'});
+      el.scrollIntoView({
+        behavior: playbackRate > 1.5 ? 'auto' : 'smooth',
+        block: 'center',
+      });
     }
-  }, [isOpen, activeLineIndex, lyrics?.synced, userScrolling]);
+  }, [isOpen, activeLineIndex, lyrics?.synced, userScrolling, syncPickMode, playbackRate]);
 
   const upcomingTracks = useMemo(() => {
     if (!track || queueTracks.length <= 1) return [];
@@ -241,27 +280,31 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   const effectiveStartIdx = activeLoopForTrack ? activeLoopForTrack.startIdx : pendingStartIdx;
   const effectiveEndIdx = activeLoopForTrack ? activeLoopForTrack.endIdx : pendingEndIdx;
 
-  const computeLoopTimes = (startIdx: number, endIdx: number, offsetSec: number) => {
+  const computeLoopTimes = (startIdx: number, endIdx: number, offsetSec: number, scale = safeSyncScale) => {
     const lines = lyrics?.lines || [];
     const startLine = lines[startIdx];
     const endLine = lines[endIdx];
     const nextAfterEnd = lines[endIdx + 1];
-    const startSec = Math.max(0, (startLine?.timeSec ?? 0) - offsetSec);
+    const startSec = Math.max(0, ((startLine?.timeSec ?? 0) - offsetSec) / scale);
     const rawEndSec = nextAfterEnd
-      ? nextAfterEnd.timeSec - offsetSec - 0.1
-      : Math.max((endLine?.timeSec ?? startSec) - offsetSec + 4, safeDuration);
+      ? (nextAfterEnd.timeSec - offsetSec) / scale - 0.1
+      : Math.max(((endLine?.timeSec ?? 0) - offsetSec) / scale + 4, safeDuration);
     const endSec = Math.max(startSec + 0.8, rawEndSec);
     return {startSec, endSec};
   };
 
-  const applySyncOffsetChange = (delta: number) => {
-    const nextOffset = Number((syncOffsetSec + delta).toFixed(1));
+  const applySyncCalibration = (nextOffsetRaw: number, nextScaleRaw: number) => {
+    const nextOffset = Number(Math.min(120, Math.max(-120, nextOffsetRaw)).toFixed(2));
+    const nextScale = Number(Math.min(1.45, Math.max(0.65, nextScaleRaw)).toFixed(3));
     setSyncOffsetSec(nextOffset);
+    setSyncScale(nextScale);
+    onUpdateLyricSync(track.id, nextOffset, nextScale);
     if (activeLoopForTrack && lyrics?.synced) {
       const {startSec, endSec} = computeLoopTimes(
         activeLoopForTrack.startIdx,
         activeLoopForTrack.endIdx,
         nextOffset,
+        nextScale,
       );
       onSetLyricLoop({
         trackId: track.id,
@@ -271,6 +314,14 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
         endSec,
       });
     }
+  };
+
+  const applySyncOffsetChange = (delta: number) => {
+    applySyncCalibration(syncOffsetSec + delta, safeSyncScale);
+  };
+
+  const applySyncScaleChange = (delta: number) => {
+    applySyncCalibration(syncOffsetSec, safeSyncScale + delta);
   };
 
   const handleManualScrollIntent = () => {
@@ -293,6 +344,14 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
 
   const handleLyricLineClick = (index: number, lineTimeSec: number) => {
     if (!lyrics?.synced) return;
+
+    if (syncPickMode) {
+      const nextOffset = Number((lineTimeSec - currentTime * safeSyncScale).toFixed(2));
+      applySyncCalibration(nextOffset, safeSyncScale);
+      setSyncPickMode(false);
+      setUserScrolling(false);
+      return;
+    }
 
     if (pickingTarget === 'start') {
       let nextStart = index;
@@ -344,8 +403,29 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
       return;
     }
 
+    if (scrollResumeTimerRef.current) {
+      window.clearTimeout(scrollResumeTimerRef.current);
+      scrollResumeTimerRef.current = null;
+    }
     setUserScrolling(false);
-    onSeek(Math.max(0, lineTimeSec - syncOffsetSec));
+
+    const maxSeekSec = Math.max(0, safeDuration - 0.12);
+    const rawTargetSec = (lineTimeSec - syncOffsetSec) / safeSyncScale;
+    const nextLine = lyrics.lines[index + 1];
+    const nextGapAudioSec =
+      nextLine && nextLine.timeSec > lineTimeSec
+        ? (nextLine.timeSec - lineTimeSec) / safeSyncScale
+        : 1;
+    const frameCushion = Math.min(0.025, Math.max(0, nextGapAudioSec * 0.2));
+    const targetSec = Math.min(maxSeekSec, Math.max(0, rawTargetSec + frameCushion));
+
+    pinnedSeekRef.current = {
+      index,
+      targetTime: targetSec,
+      expiresAtMs: performance.now() + 450,
+    };
+    setPinnedSeekTick((t) => t + 1);
+    onSeek(targetSec);
   };
 
   const handleStopLoop = () => {
@@ -372,6 +452,11 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
           src={coverSrc}
           alt=""
           referrerPolicy="no-referrer"
+          onError={(e) => {
+            if (e.currentTarget.dataset.fallbackApplied) return;
+            e.currentTarget.dataset.fallbackApplied = '1';
+            e.currentTarget.src = pickStudioCover(track.title);
+          }}
           className={`w-full h-full object-cover scale-110 blur-3xl saturate-150 ${
             isLightSurface ? 'opacity-20' : 'opacity-32'
           }`}
@@ -411,7 +496,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
           />
 
           {lyrics?.synced && (
-            <div className={`hidden md:flex items-center gap-1 pr-2 mr-1 border-r ${borderLineClass}`}>
+            <div className={`hidden lg:flex items-center gap-1 pr-2 mr-1 border-r ${borderLineClass}`}>
               <button
                 type="button"
                 onClick={() => applySyncOffsetChange(-0.5)}
@@ -420,15 +505,24 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                     ? 'text-[#0B0D10]/70 hover:text-[#0B0D10] hover:bg-black/8'
                     : 'text-white/70 hover:text-white hover:bg-white/10'
                 }`}
-                title="가사 싱크 0.5초 당기기"
+                title="가사가 너무 빠를 때: 0.5초 늦게 표기"
               >
                 -0.5s
               </button>
-              <span className={`text-xs font-mono tabular-nums px-1 ${mutedTextClass}`}>
-                {syncOffsetSec === 0
+              <button
+                type="button"
+                onClick={() => setSyncPanelOpen((prev) => !prev)}
+                className={`text-xs font-mono tabular-nums px-2 py-1.5 rounded-lg min-h-[36px] ${
+                  syncPanelOpen || syncOffsetSec !== 0 || safeSyncScale !== 1
+                    ? 'text-[var(--brand-accent)] font-semibold'
+                    : mutedTextClass
+                }`}
+                title="가사 싱크 · 속도 미세 보정 열기"
+              >
+                {syncOffsetSec === 0 && safeSyncScale === 1
                   ? '싱크 0.0s'
-                  : `싱크 ${syncOffsetSec > 0 ? '+' : ''}${syncOffsetSec.toFixed(1)}s`}
-              </span>
+                  : `싱크 ${syncOffsetSec >= 0 ? '+' : ''}${syncOffsetSec.toFixed(1)}s`}
+              </button>
               <button
                 type="button"
                 onClick={() => applySyncOffsetChange(0.5)}
@@ -437,7 +531,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                     ? 'text-[#0B0D10]/70 hover:text-[#0B0D10] hover:bg-black/8'
                     : 'text-white/70 hover:text-white hover:bg-white/10'
                 }`}
-                title="가사 싱크 0.5초 늦추기"
+                title="가사가 너무 느릴 때: 0.5초 빠르게 표기"
               >
                 +0.5s
               </button>
@@ -447,7 +541,48 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
           {lyrics?.synced && (
             <button
               type="button"
-              onClick={() => setLoopPanelOpen((prev) => !prev)}
+              onClick={() => setSyncPanelOpen((prev) => !prev)}
+              aria-pressed={syncPanelOpen}
+              className={`lg:hidden inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                syncPanelOpen
+                  ? activeToggleBtnClass
+                  : syncOffsetSec !== 0 || safeSyncScale !== 1
+                    ? 'bg-[var(--brand-accent)] text-[var(--brand-accent-fg)]'
+                    : softBtnClass
+              }`}
+            >
+              싱크
+            </button>
+          )}
+
+          {lyrics?.synced && (
+            <button
+              type="button"
+              onClick={() => {
+                setPickingTarget(null);
+                setSyncPickMode((prev) => !prev);
+              }}
+              aria-pressed={syncPickMode}
+              title="지금 들리는 가사 줄을 눌러 재생 위치와 가사를 즉시 맞춥니다"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                syncPickMode
+                  ? 'bg-[var(--brand-accent)] text-[var(--brand-accent-fg)]'
+                  : softBtnClass
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">지금 재생 맞추기</span>
+              <span className="sm:hidden">지금 맞추기</span>
+            </button>
+          )}
+
+          {lyrics?.synced && (
+            <button
+              type="button"
+              onClick={() => {
+                setSyncPickMode(false);
+                setLoopPanelOpen((prev) => !prev);
+              }}
               aria-pressed={loopPanelOpen || Boolean(activeLoopForTrack)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
                 activeLoopForTrack
@@ -485,6 +620,139 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
         </div>
       </header>
 
+      {/* 1-Tap Tap-to-Sync Banner */}
+      {lyrics?.synced && syncPickMode && (
+        <div
+          style={drawerBgStyle}
+          className={`relative z-10 px-4 sm:px-8 py-2.5 border-b ${borderLineClass} backdrop-blur-md shrink-0`}
+        >
+          <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+            <p className={`text-xs font-medium ${primaryTextClass}`}>
+              지금 귀에 들리는 가사 줄을 누르면 현재 재생 시점(
+              <span className="font-mono tabular-nums">{formatDuration(currentTime)}</span>)에 즉시 맞춰집니다.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSyncPickMode(false)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 min-h-[34px] ${softBtnClass}`}
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Precision Lyrics Sync & Tempo Drift Calibration Drawer */}
+      {lyrics?.synced && syncPanelOpen && (
+        <div
+          style={drawerBgStyle}
+          className={`relative z-10 px-4 sm:px-8 py-3 border-b ${borderLineClass} backdrop-blur-md shrink-0`}
+        >
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickingTarget(null);
+                  setSyncPickMode((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg min-h-[36px] ${
+                  syncPickMode
+                    ? 'bg-[var(--brand-accent)] text-[var(--brand-accent-fg)]'
+                    : softBtnClass
+                }`}
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                들리는 가사 줄 눌러 맞추기
+              </button>
+              <span className={`text-xs font-semibold ${secondaryTextClass}`}>시점 보정:</span>
+              <button
+                type="button"
+                onClick={() => applySyncOffsetChange(-0.5)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+                title="가사가 노래보다 빠를 때 늦춤"
+              >
+                -0.5s 늦춤
+              </button>
+              <button
+                type="button"
+                onClick={() => applySyncOffsetChange(-0.2)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+              >
+                -0.2s
+              </button>
+              <span className={`px-2 text-xs font-mono tabular-nums font-semibold ${primaryTextClass}`}>
+                {syncOffsetSec === 0 ? '0.0s' : `${syncOffsetSec > 0 ? '+' : ''}${syncOffsetSec.toFixed(1)}s`}
+              </span>
+              <button
+                type="button"
+                onClick={() => applySyncOffsetChange(0.2)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+              >
+                +0.2s
+              </button>
+              <button
+                type="button"
+                onClick={() => applySyncOffsetChange(0.5)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+                title="가사가 노래보다 느릴 때 당김"
+              >
+                +0.5s 당김
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs font-semibold ${secondaryTextClass}`}>진행 속도:</span>
+              <button
+                type="button"
+                onClick={() => applySyncScaleChange(-0.01)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+                title="갈수록 가사가 빨라질 때 늦추기"
+              >
+                -1% 느리게
+              </button>
+              <span className={`px-2 text-xs font-mono tabular-nums font-semibold ${primaryTextClass}`}>
+                {safeSyncScale.toFixed(2)}x
+              </span>
+              <button
+                type="button"
+                onClick={() => applySyncScaleChange(0.01)}
+                className={`px-2.5 py-1.5 text-xs font-mono rounded-lg min-h-[36px] ${softBtnClass}`}
+                title="갈수록 가사가 느려질 때 빠르게"
+              >
+                +1% 빠르게
+              </button>
+              {lyrics.matchedDuration &&
+                lyrics.matchedDuration > 30 &&
+                Math.abs(safeDuration - lyrics.matchedDuration) >= 3 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ratio = Number(
+                        ((lyrics.matchedDuration || safeDuration) / safeDuration).toFixed(3),
+                      );
+                      applySyncCalibration(0, ratio);
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[var(--brand-accent)] text-[var(--brand-accent-fg)] min-h-[36px]"
+                    title="음원 길이와 가사 길이가 다를 때 비율을 자동으로 맞춥니다"
+                  >
+                    길이 비율 맞춤 ({formatDuration(safeDuration)} ↔ {formatDuration(lyrics.matchedDuration)})
+                  </button>
+                )}
+              {(syncOffsetSec !== 0 || safeSyncScale !== 1) && (
+                <button
+                  type="button"
+                  onClick={() => applySyncCalibration(0, 1)}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--brand-accent)] text-[var(--brand-accent-fg)] min-h-[36px]"
+                >
+                  초기화
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* A-B Lyric Section Loop Controls Drawer */}
       {lyrics?.synced && (loopPanelOpen || activeLoopForTrack) && (
         <div
@@ -495,7 +763,10 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setPickingTarget((prev) => (prev === 'start' ? null : 'start'))}
+                onClick={() => {
+                  setSyncPickMode(false);
+                  setPickingTarget((prev) => (prev === 'start' ? null : 'start'));
+                }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-red-600 hover:bg-red-700 text-white transition-all whitespace-nowrap shrink-0 min-h-[40px] ${
                   pickingTarget === 'start'
                     ? `ring-2 ${isLightSurface ? 'ring-[#0B0D10]' : 'ring-white'} ring-offset-2 ${ringOffsetClass}`
@@ -510,7 +781,10 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
 
               <button
                 type="button"
-                onClick={() => setPickingTarget((prev) => (prev === 'end' ? null : 'end'))}
+                onClick={() => {
+                  setSyncPickMode(false);
+                  setPickingTarget((prev) => (prev === 'end' ? null : 'end'));
+                }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-all whitespace-nowrap shrink-0 min-h-[40px] ${
                   pickingTarget === 'end'
                     ? `ring-2 ${isLightSurface ? 'ring-[#0B0D10]' : 'ring-white'} ring-offset-2 ${ringOffsetClass}`
@@ -601,7 +875,9 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                   const selected =
                     lyrics?.matchedTitle === cand.matchedTitle &&
                     lyrics?.matchedArtist === cand.matchedArtist &&
-                    lyrics?.synced === cand.synced;
+                    lyrics?.synced === cand.synced &&
+                    lyrics?.lines.length === cand.lines.length &&
+                    (lyrics?.matchedDuration == null || !cand.duration || lyrics.matchedDuration === cand.duration);
                   return (
                     <button
                       key={cand.id}
@@ -619,6 +895,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                     >
                       {cand.matchedArtist || track.artist} - {cand.matchedTitle || track.title} ·{' '}
                       {cand.synced ? '싱크 가사' : '일반 가사'}
+                      {cand.duration ? ` · ${formatDuration(cand.duration)}` : ''}
                     </button>
                   );
                 })}
@@ -637,6 +914,11 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
               src={coverSrc}
               alt={track.title}
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (e.currentTarget.dataset.fallbackApplied) return;
+                e.currentTarget.dataset.fallbackApplied = '1';
+                e.currentTarget.src = pickStudioCover(track.title);
+              }}
               className={`w-16 h-16 sm:w-20 sm:h-20 lg:w-full lg:max-w-[320px] lg:aspect-square rounded-xl lg:rounded-2xl object-cover shadow-2xl border ${borderLineClass} shrink-0`}
             />
             <div className="min-w-0 w-full">
@@ -811,7 +1093,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
             ref={scrollContainerRef}
             onWheel={handleManualScrollIntent}
             onTouchMove={handleManualScrollIntent}
-            className="flex-1 overflow-y-auto pr-2 scroll-smooth"
+            className="flex-1 overflow-y-auto pr-2"
           >
             {loading ? (
               <div className="py-12 space-y-5">
@@ -901,8 +1183,9 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                       : 'border border-transparent bg-white/12';
                   }
 
-                  const pickHoverClass =
-                    pickingTarget === 'start'
+                  const pickHoverClass = syncPickMode
+                    ? 'hover:border-[var(--brand-accent)] hover:bg-[var(--brand-accent)]/15'
+                    : pickingTarget === 'start'
                       ? 'hover:border-red-500/80 hover:bg-red-500/15'
                       : pickingTarget === 'end'
                         ? 'hover:border-blue-500/80 hover:bg-blue-500/15'
@@ -942,6 +1225,11 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
                         {line.text}
                       </span>
                       <span className="flex items-center gap-2 shrink-0">
+                        {syncPickMode && (
+                          <span className="text-[11px] font-semibold whitespace-nowrap opacity-0 group-hover:opacity-100 text-[var(--brand-accent)] transition-opacity">
+                            여기에 맞추기
+                          </span>
+                        )}
                         {isLoopStart && (
                           <span
                             className={`text-[11px] font-semibold whitespace-nowrap ${

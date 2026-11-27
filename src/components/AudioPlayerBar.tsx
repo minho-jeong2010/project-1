@@ -129,13 +129,18 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   return (
     <div className="fixed bottom-16 md:bottom-0 left-0 right-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-[#0E1116]/95 backdrop-blur-md">
       {/* Top thin progress track for mobile/quick view */}
-      <div className="px-4 md:px-6 py-2.5 max-w-7xl mx-auto flex items-center justify-between gap-4">
+      <div className="px-4 md:px-6 py-2.5 max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
         {/* Track Info */}
         <div className="flex items-center gap-3 min-w-0 flex-1 md:flex-initial md:w-52 lg:w-64">
           <img
             src={isSafeDisplayUrl(track.artworkUrl) ? track.artworkUrl : pickStudioCover(track.title)}
             alt={track.title}
             referrerPolicy="no-referrer"
+            onError={(e) => {
+              if (e.currentTarget.dataset.fallbackApplied) return;
+              e.currentTarget.dataset.fallbackApplied = '1';
+              e.currentTarget.src = pickStudioCover(track.title);
+            }}
             className="w-11 h-11 rounded-lg object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
           />
           <div className="min-w-0">
@@ -150,7 +155,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
         {/* Center Controls + Scrubbing */}
         <div className="flex flex-col items-center gap-1 flex-1 max-w-xl min-w-0">
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1 sm:gap-3">
             <button
               type="button"
               onClick={onToggleShuffle}
@@ -165,7 +170,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               type="button"
               onClick={onPrev}
               aria-label="이전 곡"
-              className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white min-w-[40px] min-h-[40px] flex items-center justify-center"
+              className="p-1.5 sm:p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white min-w-[34px] sm:min-w-[40px] min-h-[36px] sm:min-h-[40px] flex items-center justify-center"
             >
               <SkipBack className="w-4 h-4" />
             </button>
@@ -181,7 +186,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               type="button"
               onClick={onNext}
               aria-label="다음 곡"
-              className="p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white min-w-[40px] min-h-[40px] flex items-center justify-center"
+              className="p-1.5 sm:p-2 rounded-lg text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white min-w-[34px] sm:min-w-[40px] min-h-[36px] sm:min-h-[40px] flex items-center justify-center"
             >
               <SkipForward className="w-4 h-4" />
             </button>

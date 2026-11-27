@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import type {CustomPlaylist, OAuthStatus, TrackMetadata} from '../types';
+import {isSafeDisplayUrl, pickStudioCover} from '../utils/format';
 
 interface PlatformExportModalProps {
   isOpen: boolean;
@@ -386,8 +387,18 @@ export const PlatformExportModal: React.FC<PlatformExportModalProps> = ({
             <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#0B0D10] p-5 space-y-4">
               <div className="flex items-center gap-3.5">
                 <img
-                  src={playlist.coverUrl}
+                  src={
+                    isSafeDisplayUrl(playlist.coverUrl) || playlist.coverUrl.startsWith('/assets/') || playlist.coverUrl.startsWith('data:')
+                      ? playlist.coverUrl
+                      : pickStudioCover(playlist.name)
+                  }
                   alt={playlist.name}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    if (e.currentTarget.dataset.fallbackApplied) return;
+                    e.currentTarget.dataset.fallbackApplied = '1';
+                    e.currentTarget.src = pickStudioCover(playlist.name);
+                  }}
                   className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
                 />
                 <div className="min-w-0">

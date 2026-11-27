@@ -3,6 +3,7 @@ import {
   FileAudio,
   FolderPlus,
   HardDriveDownload,
+  Home,
   Library,
   Link2,
   ListMusic,
@@ -30,6 +31,7 @@ import {
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AddMediaStudio} from './components/AddMediaStudio';
 import {AudioPlayerBar} from './components/AudioPlayerBar';
+import {HomeShowcase} from './components/HomeShowcase';
 import {
   type LyricCandidateOption,
   type LyricLoopRange,
@@ -73,7 +75,7 @@ import {
   getAccessibleForeground,
 } from './utils/themeColor';
 
-type ActiveTab = 'playlists' | 'vault' | 'add' | 'security';
+type ActiveTab = 'home' | 'playlists' | 'vault' | 'add' | 'security';
 
 interface UndoToastState {
   playlistId: string;
@@ -87,7 +89,8 @@ export default function App() {
   const [customBgColor, setCustomBgColor] = useState<string | null>(null);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('playlists');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [addStudioMode, setAddStudioMode] = useState<'link' | 'search' | 'file'>('link');
 
   // Vault state
   const [vaultReady, setVaultReady] = useState(false);
@@ -116,10 +119,17 @@ export default function App() {
   const [upgradingQuality, setUpgradingQuality] = useState(false);
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [exportingGithubZip, setExportingGithubZip] = useState(false);
+  const [exportingStandaloneHtml, setExportingStandaloneHtml] = useState(false);
 
   const openPlaylistBuilder = useCallback((mode: PlaylistCreationMode = 'similar_expand') => {
     setBuilderInitialMode(mode);
     setBuilderOpen(true);
+  }, []);
+
+  const openAddStudio = useCallback((mode: 'link' | 'search' | 'file' = 'link') => {
+    setAddStudioMode(mode);
+    setActiveTab('add');
   }, []);
 
   // Local MP3 replace upload ref
@@ -149,6 +159,8 @@ export default function App() {
   const currentTrackIdRef = useRef<string | null>(null);
   const playlistsRef = useRef<CustomPlaylist[]>(playlists);
   const tracksRef = useRef<TrackMetadata[]>(tracks);
+  const historyRef = useRef<LinkHistoryEntry[]>(history);
+  const showTempBannerRef = useRef<(msg: string) => void>(() => {});
   const playRequestSeqRef = useRef(0);
   const bannerTimerRef = useRef<number | null>(null);
 
@@ -156,6 +168,12 @@ export default function App() {
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const currentBlobUrlRef = useRef<string | null>(null);
+  const pendingSeekRef = useRef<{
+    targetSec: number;
+    lastRequestSec: number;
+    attempts: number;
+    expiresAtMs: number;
+  } | null>(null);
 
   useEffect(() => {
     playlistsRef.current = playlists;
@@ -164,6 +182,10 @@ export default function App() {
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   useEffect(() => {
     lyricLoopRef.current = lyricLoop;
@@ -298,6 +320,66 @@ export default function App() {
     }, 4000);
   }, []);
 
+  useEffect(() => {
+    showTempBannerRef.current = showTempBanner;
+  }, [showTempBanner]);
+
+  const handleDownloadGithubBundle = useCallback(async () => {
+    if (exportingGithubZip) return;
+    setExportingGithubZip(true);
+    try {
+      const resp = await fetch('/api/export-github-bundle');
+      if (!resp.ok) {
+        const errData = (await resp.json().catch(() => null)) as {error?: string} | null;
+        throw new Error(errData?.error || 'GitHub 공유용 압축 파일을 생성하지 못했습니다.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'sona-vault-github.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showTempBanner('GitHub · Vercel 배포용 압축 파일(sona-vault-github.zip)을 내려받았습니다.');
+    } catch (err) {
+      showTempBanner(
+        err instanceof Error ? err.message : 'GitHub 공유용 소스 내려받기에 실패했습니다.',
+      );
+    } finally {
+      setExportingGithubZip(false);
+    }
+  }, [exportingGithubZip, showTempBanner]);
+
+  const handleDownloadStandaloneHtml = useCallback(async () => {
+    if (exportingStandaloneHtml) return;
+    setExportingStandaloneHtml(true);
+    try {
+      const resp = await fetch('/api/export-standalone-html');
+      if (!resp.ok) {
+        const errData = (await resp.json().catch(() => null)) as {error?: string} | null;
+        throw new Error(errData?.error || 'index.html 파일을 생성하지 못했습니다.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'index.html';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showTempBanner('더블 클릭 실행 · Vercel 배포 가능한 단일 index.html을 내려받았습니다.');
+    } catch (err) {
+      showTempBanner(
+        err instanceof Error ? err.message : 'index.html 내려받기에 실패했습니다.',
+      );
+    } finally {
+      setExportingStandaloneHtml(false);
+    }
+  }, [exportingStandaloneHtml, showTempBanner]);
+
   // Setup persistent HTMLAudioElement + Web Audio Analyser
   useEffect(() => {
     const audio = new Audio();
@@ -306,6 +388,12 @@ export default function App() {
     audioRef.current = audio;
 
     const onTimeUpdate = () => {
+      if (
+        audio.seeking ||
+        (pendingSeekRef.current && performance.now() < pendingSeekRef.current.expiresAtMs)
+      ) {
+        return;
+      }
       const t = audio.currentTime || 0;
       const activeLoop = lyricLoopRef.current;
       if (
@@ -313,6 +401,12 @@ export default function App() {
         activeLoop.trackId === currentTrackIdRef.current &&
         t >= activeLoop.endSec
       ) {
+        pendingSeekRef.current = {
+          targetSec: activeLoop.startSec,
+          lastRequestSec: activeLoop.startSec,
+          attempts: 0,
+          expiresAtMs: performance.now() + 600,
+        };
         audio.currentTime = activeLoop.startSec;
         setCurrentTime(activeLoop.startSec);
         if (audio.paused) {
@@ -322,6 +416,33 @@ export default function App() {
       }
       setCurrentTime(t);
     };
+
+    const onSeeked = () => {
+      const actual = audio.currentTime || 0;
+      const pending = pendingSeekRef.current;
+      if (pending) {
+        const diff = pending.targetSec - actual;
+        if (Math.abs(diff) > 0.08 && Math.abs(diff) < 25 && pending.attempts < 2) {
+          const rawDuration = audio.duration;
+          const maxTime =
+            Number.isFinite(rawDuration) && rawDuration > 0.2
+              ? Math.max(0, rawDuration - 0.05)
+              : Math.max(0, pending.targetSec + diff);
+          const nextReq = Math.min(maxTime, Math.max(0, pending.lastRequestSec + diff));
+          if (Math.abs(nextReq - pending.lastRequestSec) >= 0.03) {
+            pending.attempts += 1;
+            pending.lastRequestSec = nextReq;
+            pending.expiresAtMs = performance.now() + 600;
+            audio.currentTime = nextReq;
+            setCurrentTime(pending.targetSec);
+            return;
+          }
+        }
+        pendingSeekRef.current = null;
+      }
+      setCurrentTime(actual);
+    };
+
     const applyRateToAudio = (el: HTMLAudioElement) => {
       const rate = playbackRateRef.current;
       el.defaultPlaybackRate = rate;
@@ -337,16 +458,35 @@ export default function App() {
     };
 
     const onLoadedMeta = () => {
-      setDuration(audio.duration || 0);
+      const realDur = audio.duration;
+      setDuration(realDur || 0);
       applyRateToAudio(audio);
+      const activeId = currentTrackIdRef.current;
+      if (activeId && Number.isFinite(realDur) && realDur > 10) {
+        const matchedTrack = tracksRef.current.find((t) => t.id === activeId);
+        if (matchedTrack && Math.abs(realDur - (matchedTrack.durationSec || 0)) > 3) {
+          const roundedDur = Math.round(realDur);
+          const nextTracks = tracksRef.current.map((t) =>
+            t.id === activeId ? {...t, durationSec: roundedDur} : t,
+          );
+          tracksRef.current = nextTracks;
+          setTracks(nextTracks);
+          void cryptoVault.saveTracks(nextTracks).catch(() => {});
+        }
+      }
     };
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onAudioError = () => {
+      pendingSeekRef.current = null;
       setIsPlaying(false);
+      if (audio.src && audio.src !== window.location.href) {
+        showTempBannerRef.current('오디오를 재생하지 못했습니다. 다른 곡을 선택하거나 다시 시도해 주세요.');
+      }
     };
 
     audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('seeked', onSeeked);
     audio.addEventListener('loadedmetadata', onLoadedMeta);
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
@@ -355,6 +495,7 @@ export default function App() {
     return () => {
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('seeked', onSeeked);
       audio.removeEventListener('loadedmetadata', onLoadedMeta);
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
@@ -385,6 +526,72 @@ export default function App() {
       pitchEl.webkitPreservesPitch = true;
     }
   }, [playbackRate]);
+
+  // 60fps frame-accurate playback clock while lyrics overlay is open (eliminates 250-500ms timeupdate lag across 0.25x-4x speeds)
+  useEffect(() => {
+    if (!lyricsOpen || !isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const audio = audioRef.current;
+      if (audio && !audio.paused) {
+        if (
+          audio.seeking ||
+          (pendingSeekRef.current && performance.now() < pendingSeekRef.current.expiresAtMs)
+        ) {
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+        const t = audio.currentTime || 0;
+        const activeLoop = lyricLoopRef.current;
+        if (
+          activeLoop &&
+          activeLoop.trackId === currentTrackIdRef.current &&
+          t >= activeLoop.endSec
+        ) {
+          pendingSeekRef.current = {
+            targetSec: activeLoop.startSec,
+            lastRequestSec: activeLoop.startSec,
+            attempts: 0,
+            expiresAtMs: performance.now() + 600,
+          };
+          audio.currentTime = activeLoop.startSec;
+          setCurrentTime(activeLoop.startSec);
+        } else {
+          setCurrentTime(t);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [lyricsOpen, isPlaying]);
+
+  const seekAudioToTime = useCallback((targetSec: number, autoPlay = false) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const rawDuration = audio.duration;
+    const maxTime =
+      Number.isFinite(rawDuration) && rawDuration > 0.2
+        ? Math.max(0, rawDuration - 0.05)
+        : Math.max(0, targetSec);
+    const clamped = Math.min(maxTime, Math.max(0, targetSec));
+    pendingSeekRef.current = {
+      targetSec: clamped,
+      lastRequestSec: clamped,
+      attempts: 0,
+      expiresAtMs: performance.now() + 600,
+    };
+    audio.currentTime = clamped;
+    setCurrentTime(clamped);
+    if (audioContextRef.current?.state === 'suspended' && (autoPlay || !audio.paused)) {
+      void audioContextRef.current.resume().catch(() => {});
+    }
+    if (autoPlay && audio.paused) {
+      void audio.play().catch(() => {});
+    }
+  }, []);
 
   const ensureAudioAnalyser = () => {
     if (!audioRef.current || analyserRef.current) return;
@@ -460,8 +667,10 @@ export default function App() {
       }
       if (reqId !== playRequestSeqRef.current) return;
 
+      pendingSeekRef.current = null;
       setCurrentTrackId(trackId);
       setCurrentTime(0);
+      setDuration(0);
       audio.src = objectUrl;
       audio.defaultPlaybackRate = playbackRateRef.current;
       audio.playbackRate = playbackRateRef.current;
@@ -538,13 +747,17 @@ export default function App() {
       if (repeat) {
         audio.currentTime = 0;
         void audio.play().catch(() => {});
+      } else if (queueTrackIds.length === 1) {
+        audio.currentTime = 0;
+        setCurrentTime(0);
+        setIsPlaying(false);
       } else {
         handleNextTrack();
       }
     };
     audio.addEventListener('ended', onEnded);
     return () => audio.removeEventListener('ended', onEnded);
-  }, [handleNextTrack, repeat]);
+  }, [handleNextTrack, queueTrackIds.length, repeat]);
 
   // Add track from link or search result (MP3 extract + AES-GCM encrypt)
   const handleAddTrackFromExtract = async (payload: {
@@ -609,17 +822,18 @@ export default function App() {
         trackId: newTrack.id,
         createdAt: Date.now(),
       },
-      ...history,
+      ...historyRef.current,
     ].slice(0, 100);
 
     tracksRef.current = nextTracks;
+    historyRef.current = nextHistory;
+    setTracks(nextTracks);
+    setHistory(nextHistory);
     await Promise.all([
       cryptoVault.saveTracks(nextTracks),
       cryptoVault.saveHistory(nextHistory),
     ]);
-    setTracks(nextTracks);
-    setHistory(nextHistory);
-    await refreshSecurityInfo();
+    void refreshSecurityInfo();
 
     return newTrack;
   };
@@ -658,7 +872,7 @@ export default function App() {
       id: trackId,
       title,
       artist,
-      album: '플리제작소 로컬',
+      album: 'Music 로컬',
       platform: 'local_file',
       sourceUrl: `local://${file.name}`,
       artworkUrl: pickStudioCover(title),
@@ -794,7 +1008,7 @@ export default function App() {
     );
     const upgradedMap = new Map<string, TrackMetadata>();
     if (staleOnes.length === 0) {
-      return {updatedAllTracks: tracks, upgradedMap};
+      return {updatedAllTracks: tracksRef.current, upgradedMap};
     }
 
     for (const t of staleOnes) {
@@ -844,7 +1058,9 @@ export default function App() {
 
   const handleUpgradeAllToMaxQuality = async () => {
     if (upgradingQuality) return;
-    const targets = tracksRef.current.filter((t) => t.platform !== 'local_file' && t.bitrateKbps < 320);
+    const targets = tracksRef.current.filter(
+      (t) => !t.playlistOnly && t.platform !== 'local_file' && t.bitrateKbps < 320,
+    );
     if (targets.length === 0) {
       showTempBanner('모든 곡이 이미 최상 음질(320kbps)로 저장되어 있습니다.');
       return;
@@ -886,6 +1102,7 @@ export default function App() {
 
     const resolvedTracks: TrackMetadata[] = [];
     const newTracks: TrackMetadata[] = [];
+    const promotedTracksMap = new Map<string, TrackMetadata>();
     const newHistoryEntries: LinkHistoryEntry[] = [];
     let completed = 0;
     const total = candidates.length;
@@ -895,9 +1112,24 @@ export default function App() {
         (cand.videoId && existingByVideoId.get(cand.videoId)) ||
         existingByUrl.get(cand.externalUrl);
       if (existing) {
+        let resolvedExisting = existing;
+        if (!isPlaylistOnly && existing.playlistOnly) {
+          resolvedExisting = {...existing, playlistOnly: false};
+          promotedTracksMap.set(existing.id, resolvedExisting);
+          newHistoryEntries.push({
+            id: crypto.randomUUID(),
+            url: resolvedExisting.sourceUrl,
+            title: resolvedExisting.title,
+            artist: resolvedExisting.artist,
+            platform: resolvedExisting.platform,
+            artworkUrl: resolvedExisting.artworkUrl,
+            trackId: resolvedExisting.id,
+            createdAt: Date.now(),
+          });
+        }
         completed++;
         onProgress?.(completed, total);
-        return existing;
+        return resolvedExisting;
       }
 
       try {
@@ -913,6 +1145,7 @@ export default function App() {
             artworkUrl: cand.artworkUrl,
             durationSec: cand.durationSec || 180,
             videoId: cand.videoId,
+            directStreamUrl: cand.directStreamUrl,
           }),
         });
         if (!resp.ok) return null;
@@ -929,7 +1162,7 @@ export default function App() {
           id: trackId,
           title: cand.title,
           artist: cand.artist,
-          album: cand.album || '플리제작소 추천',
+          album: cand.album || 'Music 추천',
           platform: cand.platform,
           sourceUrl: cand.externalUrl,
           artworkUrl: cand.artworkUrl || pickStudioCover(cand.title),
@@ -964,20 +1197,26 @@ export default function App() {
       }
     };
 
-    // Process in batches of 2 for full-song ffmpeg transcoding reliability
-    for (let i = 0; i < candidates.length; i += 2) {
-      const slice = candidates.slice(i, i + 2);
+    // Process in batches of 5 for <=10s fast parallel extraction
+    for (let i = 0; i < candidates.length; i += 5) {
+      const slice = candidates.slice(i, i + 5);
       const batchRes = await Promise.all(slice.map((c) => processOne(c)));
       for (const item of batchRes) {
         if (item) resolvedTracks.push(item);
       }
     }
 
-    if (newTracks.length > 0) {
-      const nextTracks = [...newTracks, ...baseTracks];
+    if (newTracks.length > 0 || promotedTracksMap.size > 0) {
+      const latestTracks = tracksRef.current.map((t) => promotedTracksMap.get(t.id) || t);
+      const existingIds = new Set(latestTracks.map((t) => t.id));
+      const dedupedNew = newTracks.filter((t) => !existingIds.has(t.id));
+      const nextTracks = [...dedupedNew, ...latestTracks];
       const nextHistory =
-        newHistoryEntries.length > 0 ? [...newHistoryEntries, ...history].slice(0, 120) : history;
+        newHistoryEntries.length > 0
+          ? [...newHistoryEntries, ...historyRef.current].slice(0, 120)
+          : historyRef.current;
       tracksRef.current = nextTracks;
+      historyRef.current = nextHistory;
       await Promise.all([
         cryptoVault.saveTracks(nextTracks),
         ...(newHistoryEntries.length > 0 ? [cryptoVault.saveHistory(nextHistory)] : []),
@@ -1003,7 +1242,8 @@ export default function App() {
     strategy: CurationStrategy;
     coverUrl: string;
     selectedTrackIds: string[];
-  }) => {
+    stayOnCurrentTab?: boolean;
+  }): Promise<CustomPlaylist | undefined> => {
     const targetCount = Math.min(30, Math.max(1, Math.round(payload.recommendCount) || 10));
 
     if (payload.creationMode === 'theme_prompt') {
@@ -1034,14 +1274,17 @@ export default function App() {
           throw new Error(`"${cleanTheme}" 테마에 맞는 정식 음원을 충분히 찾지 못했습니다. 다른 표현으로 다시 시도해 주세요.`);
         }
 
+        const fastBatch = candidates.slice(0, Math.min(5, candidates.length));
+        const backgroundBatch = candidates.slice(fastBatch.length);
+
         setPlaylistCreatingStatus(
-          `"${cleanTheme}" 테마 실제 노래 ${candidates.length}곡 전체 음원 MP3 변환 중 (0/${candidates.length})`,
+          `"${cleanTheme}" 테마 빠른 재생 준비 중 (0/${fastBatch.length})`,
         );
         const recommendedTracks = await saveExtractedCandidatesToVault(
-          candidates,
+          fastBatch,
           (done, total) => {
             setPlaylistCreatingStatus(
-              `"${cleanTheme}" 테마 실제 노래 ${total}곡 전체 음원 MP3 변환 중 (${done}/${total})`,
+              `"${cleanTheme}" 테마 빠른 재생 준비 중 (${done}/${total})`,
             );
           },
           {playlistOnly: true, baseTracks: tracksRef.current},
@@ -1073,15 +1316,60 @@ export default function App() {
         await cryptoVault.savePlaylists(nextPlaylists);
         setPlaylists(nextPlaylists);
         setActivePlaylistId(newPlaylist.id);
-        setActiveTab('playlists');
+        if (!payload.stayOnCurrentTab) {
+          setActiveTab('playlists');
+        }
         await refreshSecurityInfo();
-        showTempBanner(
-          `"${cleanTheme}" 테마 맞춤 ${recommendedTracks.length}곡으로 "${newPlaylist.name}" 플레이리스트를 만들었습니다.`,
-        );
+
+        if (backgroundBatch.length > 0) {
+          showTempBanner(
+            `"${cleanTheme}" 테마 ${recommendedTracks.length}곡으로 즉시 시작! 나머지 ${backgroundBatch.length}곡은 백그라운드에서 추가됩니다.`,
+          );
+          void (async () => {
+            try {
+              const extraTracks = await saveExtractedCandidatesToVault(
+                backgroundBatch,
+                undefined,
+                {playlistOnly: true, baseTracks: tracksRef.current},
+              );
+              if (extraTracks.length === 0) return;
+              const currentPl = playlistsRef.current.find((p) => p.id === newPlaylist.id);
+              if (!currentPl) return;
+              const disliked = new Set(currentPl.dislikedTrackIds);
+              const existingSet = new Set(currentPl.trackIds);
+              const additions = extraTracks
+                .map((t) => t.id)
+                .filter((id) => !existingSet.has(id) && !disliked.has(id));
+              if (additions.length === 0) return;
+              const updatedList = playlistsRef.current.map((p) =>
+                p.id === newPlaylist.id
+                  ? {...p, trackIds: [...p.trackIds, ...additions], updatedAt: Date.now()}
+                  : p,
+              );
+              playlistsRef.current = updatedList;
+              await cryptoVault.savePlaylists(updatedList);
+              setPlaylists(updatedList);
+              setQueueTrackIds((prev) => {
+                if (!prev.some((id) => existingSet.has(id))) return prev;
+                const next = [...prev];
+                for (const id of additions) {
+                  if (!next.includes(id)) next.push(id);
+                }
+                return next;
+              });
+            } catch {
+              // ignore background failure; initial fast batch is already playable
+            }
+          })();
+        } else {
+          showTempBanner(
+            `"${cleanTheme}" 테마 맞춤 ${recommendedTracks.length}곡으로 "${newPlaylist.name}" 플레이리스트를 만들었습니다.`,
+          );
+        }
+        return newPlaylist;
       } finally {
         setPlaylistCreatingStatus(null);
       }
-      return;
     }
 
     const selectedTracks = payload.selectedTrackIds
@@ -1162,14 +1450,17 @@ export default function App() {
         throw new Error('선택한 곡과 비슷한 노래를 충분히 찾지 못했습니다. 다른 곡을 기준으로 시도해 주세요.');
       }
 
+      const fastBatch = candidates.slice(0, Math.min(5, candidates.length));
+      const backgroundBatch = candidates.slice(fastBatch.length);
+
       setPlaylistCreatingStatus(
-        `비슷한 스타일 실제 노래 ${candidates.length}곡 전체 음원 MP3 변환 중 (0/${candidates.length})`,
+        `비슷한 스타일 빠른 재생 준비 중 (0/${fastBatch.length})`,
       );
       const recommendedTracks = await saveExtractedCandidatesToVault(
-        candidates,
+        fastBatch,
         (done, total) => {
           setPlaylistCreatingStatus(
-            `비슷한 스타일 실제 노래 ${total}곡 전체 음원 MP3 변환 중 (${done}/${total})`,
+            `비슷한 스타일 빠른 재생 준비 중 (${done}/${total})`,
           );
         },
         {playlistOnly: true, baseTracks: updatedAllTracks},
@@ -1209,9 +1500,52 @@ export default function App() {
       setActivePlaylistId(newPlaylist.id);
       setActiveTab('playlists');
       await refreshSecurityInfo();
-      showTempBanner(
-        `실제 전체 음원 ${recommendedTracks.length}곡으로 "${newPlaylist.name}" 플레이리스트를 만들었습니다 (MP3 보관함 미추가).`,
-      );
+
+      if (backgroundBatch.length > 0) {
+        showTempBanner(
+          `비슷한 ${recommendedTracks.length}곡으로 즉시 재생 준비 완료! 나머지 ${backgroundBatch.length}곡은 백그라운드에서 추가됩니다.`,
+        );
+        void (async () => {
+          try {
+            const extraTracks = await saveExtractedCandidatesToVault(
+              backgroundBatch,
+              undefined,
+              {playlistOnly: true, baseTracks: tracksRef.current},
+            );
+            if (extraTracks.length === 0) return;
+            const currentPl = playlistsRef.current.find((p) => p.id === newPlaylist.id);
+            if (!currentPl) return;
+            const disliked = new Set(currentPl.dislikedTrackIds);
+            const existingSet = new Set(currentPl.trackIds);
+            const additions = extraTracks
+              .map((t) => t.id)
+              .filter((id) => !existingSet.has(id) && !disliked.has(id));
+            if (additions.length === 0) return;
+            const updatedList = playlistsRef.current.map((p) =>
+              p.id === newPlaylist.id
+                ? {...p, trackIds: [...p.trackIds, ...additions], updatedAt: Date.now()}
+                : p,
+            );
+            playlistsRef.current = updatedList;
+            await cryptoVault.savePlaylists(updatedList);
+            setPlaylists(updatedList);
+            setQueueTrackIds((prev) => {
+              if (!prev.some((id) => existingSet.has(id))) return prev;
+              const next = [...prev];
+              for (const id of additions) {
+                if (!next.includes(id)) next.push(id);
+              }
+              return next;
+            });
+          } catch {
+            // ignore background failure; initial fast batch is already playable
+          }
+        })();
+      } else {
+        showTempBanner(
+          `실제 전체 음원 ${recommendedTracks.length}곡으로 "${newPlaylist.name}" 플레이리스트를 만들었습니다 (MP3 보관함 미추가).`,
+        );
+      }
     } finally {
       setPlaylistCreatingStatus(null);
     }
@@ -1446,7 +1780,7 @@ export default function App() {
 
   // Append fixed 5 similar-style songs to an active playlist based on its existing tracks
   const handleAppendFiveSimilarTracks = async (playlistId: string) => {
-    const target = playlists.find((p) => p.id === playlistId);
+    const target = playlistsRef.current.find((p) => p.id === playlistId);
     if (!target || appendingPlaylistId) return;
 
     const FIXED_ADD_COUNT = 5;
@@ -1725,10 +2059,17 @@ export default function App() {
       setLyricsLoading(true);
       setLyricsError('');
       try {
+        const loadedAudioDur =
+          targetTrack.id === currentTrackIdRef.current &&
+          audioRef.current?.duration &&
+          Number.isFinite(audioRef.current.duration) &&
+          audioRef.current.duration > 10
+            ? audioRef.current.duration
+            : targetTrack.durationSec || 0;
         const params = new URLSearchParams({
           title: targetTrack.title,
           artist: targetTrack.artist,
-          durationSec: String(Math.round(targetTrack.durationSec || 0)),
+          durationSec: String(Math.round(loadedAudioDur)),
         });
         if (manualQuery && manualQuery.trim()) {
           params.set('q', manualQuery.trim());
@@ -1754,8 +2095,10 @@ export default function App() {
             source: typeof data.source === 'string' ? data.source : 'LRCLIB',
             matchedTitle: data.matchedTitle,
             matchedArtist: data.matchedArtist,
+            matchedDuration: Number(data.matchedDuration) || undefined,
             instrumental: Boolean(data.instrumental),
             fetchedAt: Number(data.fetchedAt) || Date.now(),
+            syncVersion: 2,
           };
           const nextTracks = tracksRef.current.map((t) =>
             t.id === targetTrack.id ? {...t, lyrics: nextLyrics} : t,
@@ -1784,11 +2127,18 @@ export default function App() {
   useEffect(() => {
     if (!lyricsOpen || !currentTrack) return;
     setLyricsError('');
-    if (currentTrack.lyrics) return;
+    if (currentTrack.lyrics && (currentTrack.lyrics.syncVersion ?? 0) >= 2) return;
+    if (
+      currentTrack.id === currentTrackId &&
+      audioRef.current?.src &&
+      !(Number.isFinite(duration) && duration > 0)
+    ) {
+      return;
+    }
     if (lyricsFetchedTrackIdsRef.current.has(currentTrack.id)) return;
     lyricsFetchedTrackIdsRef.current.add(currentTrack.id);
     void fetchLyricsForTrack(currentTrack);
-  }, [lyricsOpen, currentTrack, fetchLyricsForTrack]);
+  }, [lyricsOpen, currentTrack, currentTrackId, duration, fetchLyricsForTrack]);
 
   const handleSelectLyricCandidate = useCallback(
     async (trackId: string, candidate: LyricCandidateOption) => {
@@ -1799,12 +2149,35 @@ export default function App() {
         source: candidate.source,
         matchedTitle: candidate.matchedTitle,
         matchedArtist: candidate.matchedArtist,
+        matchedDuration: Number(candidate.duration) || undefined,
         instrumental: candidate.instrumental,
         fetchedAt: Date.now(),
+        syncVersion: 2,
       };
       const nextTracks = tracksRef.current.map((t) =>
         t.id === trackId ? {...t, lyrics: nextLyrics} : t,
       );
+      tracksRef.current = nextTracks;
+      setTracks(nextTracks);
+      await cryptoVault.saveTracks(nextTracks);
+    },
+    [],
+  );
+
+  const handleUpdateLyricSync = useCallback(
+    async (trackId: string, syncOffsetSec: number, syncScale: number) => {
+      const nextTracks = tracksRef.current.map((t) => {
+        if (t.id !== trackId || !t.lyrics) return t;
+        return {
+          ...t,
+          lyrics: {
+            ...t.lyrics,
+            syncOffsetSec,
+            syncScale,
+            syncVersion: Math.max(2, t.lyrics.syncVersion ?? 0),
+          },
+        };
+      });
       tracksRef.current = nextTracks;
       setTracks(nextTracks);
       await cryptoVault.saveTracks(nextTracks);
@@ -1852,7 +2225,7 @@ export default function App() {
               <Lock className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">플리제작소 잠금</h1>
+              <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">Music 잠금</h1>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 AES-256-GCM 암호화 보관함 잠금 해제
               </p>
@@ -1907,47 +2280,81 @@ export default function App() {
 
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800/90 bg-white/90 dark:bg-[#0B0D10]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6 md:gap-8">
           {/* Zone 1: Single text brand wordmark */}
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('playlists');
+              setActiveTab('home');
             }}
             className="font-display text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0"
           >
-            플리제작소
+            Music
           </a>
 
-          {/* Zone 2: 4 concise single-line nav links */}
+          {/* Zone 2: 5 concise single-line nav links */}
           <nav
             aria-label="주요 메뉴"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600 dark:text-zinc-400"
           >
             {[
+              {id: 'home' as const, label: '홈'},
               {id: 'playlists' as const, label: '맞춤 플레이리스트'},
               {id: 'vault' as const, label: 'MP3 보관함'},
-              {id: 'add' as const, label: '링크 · 검색 추가'},
+              {id: 'add' as const, label: '링크 추가'},
               {id: 'security' as const, label: '암호화 보안'},
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === item.id
-                    ? 'border-[var(--brand-accent)] text-zinc-900 dark:text-zinc-100 font-semibold'
-                    : 'border-transparent hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            ].map((item) => {
+              const isActive =
+                item.id === 'add'
+                  ? activeTab === 'add' && addStudioMode !== 'search'
+                  : activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={item.label}
+                  title={item.label}
+                  onClick={() => {
+                    if (item.id === 'add') {
+                      openAddStudio('link');
+                    } else {
+                      setActiveTab(item.id);
+                    }
+                  }}
+                  className={`inline-flex items-center justify-center py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                    item.id === 'home' ? 'px-1.5' : ''
+                  } ${
+                    isActive
+                      ? 'border-[var(--brand-accent)] text-zinc-900 dark:text-zinc-100 font-semibold'
+                      : 'border-transparent hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  {item.id === 'home' ? (
+                    <Home className="w-[18px] h-[18px]" aria-hidden="true" />
+                  ) : (
+                    item.label
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Search Icon + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openAddStudio('search')}
+              aria-label="음악 검색"
+              title="검색"
+              className={`inline-flex items-center justify-center w-10 h-10 rounded-xl border transition-colors shrink-0 ${
+                activeTab === 'add' && addStudioMode === 'search'
+                  ? 'border-[var(--brand-accent)] bg-[var(--brand-accent-soft)] text-[var(--brand-accent)]'
+                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Search className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -1975,6 +2382,36 @@ export default function App() {
 
           <div className="flex items-start gap-2">
             <PWAInstallButton />
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadStandaloneHtml()}
+              disabled={exportingStandaloneHtml}
+              title="프레임워크·빌드 없이 브라우저 더블 클릭으로 바로 실행되는 단일 index.html 내려받기"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 min-h-[38px] whitespace-nowrap disabled:opacity-60"
+            >
+              {exportingStandaloneHtml ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              단일 index.html
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadGithubBundle()}
+              disabled={exportingGithubZip}
+              title="index.html 단일 파일과 README만 담긴 GitHub · Vercel 즉시 배포용 ZIP 내려받기"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 min-h-[38px] whitespace-nowrap disabled:opacity-60"
+            >
+              {exportingGithubZip ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              GitHub · Vercel ZIP
+            </button>
 
             {securityInfo?.mode === 'passcode' && (
               <button
@@ -2155,6 +2592,91 @@ export default function App() {
           </div>
         )}
 
+        {/* TAB 0: SPOTIFY / YOUTUBE MUSIC INSPIRED HOME */}
+        {activeTab === 'home' && (
+          <HomeShowcase
+            vaultTracks={vaultTracks}
+            playlists={playlists}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            creatingStatus={playlistCreatingStatus}
+            onDownloadStandaloneHtml={() => void handleDownloadStandaloneHtml()}
+            onDownloadGithubZip={() => void handleDownloadGithubBundle()}
+            downloadingStandaloneHtml={exportingStandaloneHtml}
+            downloadingGithubZip={exportingGithubZip}
+            onPlayTrack={(trackId, queueIds) => void playTrackById(trackId, queueIds)}
+            onPlayPlaylist={(pl) => {
+              setActivePlaylistId(pl.id);
+              const firstValidId = pl.trackIds.find((id) => trackMap.has(id));
+              if (firstValidId) {
+                void playTrackById(firstValidId, pl.trackIds);
+              } else {
+                setActiveTab('playlists');
+              }
+            }}
+            onOpenPlaylistTab={(playlistId) => {
+              setActivePlaylistId(playlistId);
+              setActiveTab('playlists');
+            }}
+            onOpenTab={(tab) => setActiveTab(tab)}
+            onOpenAddMode={(mode) => openAddStudio(mode)}
+            onOpenBuilder={(mode) => openPlaylistBuilder(mode)}
+            onQuickSaveAndPlayCandidate={async (cand) => {
+              const saved = await saveExtractedCandidatesToVault([cand], undefined, {
+                playlistOnly: false,
+                baseTracks: tracksRef.current,
+              });
+              if (saved[0]) {
+                const fullQueue = [
+                  saved[0].id,
+                  ...tracksRef.current
+                    .filter((t) => !t.playlistOnly && t.id !== saved[0].id)
+                    .map((t) => t.id),
+                ];
+                await playTrackById(saved[0].id, fullQueue);
+                showTempBanner(`"${saved[0].title}" MP3를 저장하고 재생을 시작했습니다.`);
+              } else {
+                showTempBanner(`"${cand.title}"의 정식 음원을 찾지 못했습니다. 다른 곡을 선택해 주세요.`);
+              }
+            }}
+            onLaunchThemePlaylist={async (name, themePrompt, coverUrl) => {
+              const existing = playlistsRef.current.find(
+                (p) => (p.name === name || p.themePrompt === themePrompt) && p.trackIds.length > 0,
+              );
+              if (existing) {
+                setActivePlaylistId(existing.id);
+                const firstId = existing.trackIds.find((id) => trackMap.has(id)) || existing.trackIds[0];
+                if (firstId) {
+                  await playTrackById(firstId, existing.trackIds);
+                  showTempBanner(`"${existing.name}" 플레이리스트를 재생합니다.`);
+                }
+                return;
+              }
+              try {
+                const created = await handleCreatePlaylist({
+                  name,
+                  description: themePrompt,
+                  creationMode: 'theme_prompt',
+                  themePrompt,
+                  includeSeedTracks: false,
+                  recommendCount: 8,
+                  strategy: 'balanced',
+                  coverUrl,
+                  selectedTrackIds: [],
+                  stayOnCurrentTab: true,
+                });
+                if (created && created.trackIds[0]) {
+                  await playTrackById(created.trackIds[0], created.trackIds);
+                }
+              } catch (err) {
+                showTempBanner(
+                  err instanceof Error ? err.message : '라디오 플레이리스트 생성에 실패했습니다.',
+                );
+              }
+            }}
+          />
+        )}
+
         {/* TAB 1: CUSTOM PLAYLISTS (CORE FEATURE) */}
         {activeTab === 'playlists' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -2268,8 +2790,18 @@ export default function App() {
                         }`}
                       >
                         <img
-                          src={pl.coverUrl}
+                          src={
+                            isSafeDisplayUrl(pl.coverUrl) || pl.coverUrl.startsWith('/assets/') || pl.coverUrl.startsWith('data:')
+                              ? pl.coverUrl
+                              : pickStudioCover(pl.name)
+                          }
                           alt={pl.name}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            if (e.currentTarget.dataset.fallbackApplied) return;
+                            e.currentTarget.dataset.fallbackApplied = '1';
+                            e.currentTarget.src = pickStudioCover(pl.name);
+                          }}
                           className="w-12 h-12 rounded-lg object-cover shrink-0"
                         />
                         <div className="min-w-0 flex-1">
@@ -2312,8 +2844,18 @@ export default function App() {
                   {/* Playlist Header */}
                   <div className="flex flex-col sm:flex-row gap-5 pb-6 border-b border-zinc-200 dark:border-zinc-800">
                     <img
-                      src={activePlaylist.coverUrl}
+                      src={
+                        isSafeDisplayUrl(activePlaylist.coverUrl) || activePlaylist.coverUrl.startsWith('/assets/') || activePlaylist.coverUrl.startsWith('data:')
+                          ? activePlaylist.coverUrl
+                          : pickStudioCover(activePlaylist.name)
+                      }
                       alt={activePlaylist.name}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        if (e.currentTarget.dataset.fallbackApplied) return;
+                        e.currentTarget.dataset.fallbackApplied = '1';
+                        e.currentTarget.src = pickStudioCover(activePlaylist.name);
+                      }}
                       className="w-28 h-28 sm:w-32 sm:h-32 rounded-2xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
                     />
                     <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
@@ -2589,7 +3131,22 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {tracks.some((t) => t.platform !== 'local_file' && t.bitrateKbps < 320) && (
+                {filteredVaultTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void playTrackById(
+                        filteredVaultTracks[0].id,
+                        filteredVaultTracks.map((t) => t.id),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 hover:opacity-90 whitespace-nowrap min-h-[40px]"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    보관함 전체 재생
+                  </button>
+                )}
+                {vaultTracks.some((t) => t.platform !== 'local_file' && t.bitrateKbps < 320) && (
                   <button
                     type="button"
                     disabled={upgradingQuality}
@@ -2699,18 +3256,13 @@ export default function App() {
                       key={track.id}
                       className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 hover:bg-zinc-50 dark:hover:bg-[#161A21] transition-colors"
                     >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void playTrackById(
-                              track.id,
-                              filteredVaultTracks.map((t) => t.id),
-                            )
-                          }
-                          aria-label={`${track.title} 재생`}
-                          className="relative w-12 h-12 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-800 shrink-0 group flex items-center justify-center"
-                        >
+                      <button
+                        type="button"
+                        onClick={() => void playTrackById(track.id, [track.id])}
+                        aria-label={`${track.title} 단일 곡 재생`}
+                        className="flex items-center gap-3.5 min-w-0 flex-1 text-left group"
+                      >
+                        <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-zinc-200 dark:bg-zinc-800 shrink-0 flex items-center justify-center">
                           <img
                             src={
                               isSafeDisplayUrl(track.artworkUrl)
@@ -2719,11 +3271,16 @@ export default function App() {
                             }
                             alt={track.title}
                             referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              if (e.currentTarget.dataset.fallbackApplied) return;
+                              e.currentTarget.dataset.fallbackApplied = '1';
+                              e.currentTarget.src = pickStudioCover(track.title);
+                            }}
                             className="w-full h-full object-cover"
                           />
                           <span
                             className={`absolute inset-0 flex items-center justify-center bg-black/50 text-white transition-opacity ${
-                              isCurrent ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              isCurrent ? 'opacity-100' : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100'
                             }`}
                           >
                             {isCurrent && isPlaying ? (
@@ -2732,9 +3289,9 @@ export default function App() {
                               <Play className="w-4 h-4" />
                             )}
                           </span>
-                        </button>
+                        </div>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p
                             className={`text-sm font-semibold truncate ${
                               isCurrent ? 'text-[var(--brand-accent)]' : 'text-zinc-900 dark:text-zinc-100'
@@ -2750,9 +3307,31 @@ export default function App() {
                             <span className="font-mono">{formatBytes(track.fileSizeBytes)}</span>
                           </p>
                         </div>
-                      </div>
+                      </button>
 
-                      <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void playTrackById(track.id, [track.id])}
+                          title="이 곡만 단일 재생"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg min-h-[36px] whitespace-nowrap transition-colors ${
+                            isCurrent && isPlaying
+                              ? 'bg-[var(--brand-accent)] text-[var(--brand-accent-fg)]'
+                              : 'border border-[var(--brand-accent)]/50 text-[var(--brand-accent)] hover:bg-[var(--brand-accent-soft)]'
+                          }`}
+                        >
+                          {isCurrent && isPlaying ? (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              일시정지
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5" />
+                              재생
+                            </>
+                          )}
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -2825,6 +3404,8 @@ export default function App() {
         {activeTab === 'add' && (
           <div className="space-y-6">
             <AddMediaStudio
+              initialMode={addStudioMode}
+              onModeChange={setAddStudioMode}
               onAddTrackFromExtract={handleAddTrackFromExtract}
               onAddTrackFromFile={handleAddTrackFromFile}
               existingSourceUrls={existingSourceUrls}
@@ -2942,12 +3523,7 @@ export default function App() {
         }}
         onPrev={handlePrevTrack}
         onNext={handleNextTrack}
-        onSeek={(time) => {
-          if (audioRef.current) {
-            audioRef.current.currentTime = time;
-            setCurrentTime(time);
-          }
-        }}
+        onSeek={(time) => seekAudioToTime(time, false)}
         onToggleShuffle={() => setShuffle((s) => !s)}
         onToggleRepeat={() => setRepeat((r) => !r)}
         onVolumeChange={setVolume}
@@ -2988,24 +3564,8 @@ export default function App() {
         }}
         onPrev={handlePrevTrack}
         onNext={handleNextTrack}
-        onSeek={(time) => {
-          if (audioRef.current) {
-            audioRef.current.currentTime = time;
-            setCurrentTime(time);
-          }
-        }}
-        onSeekAndPlay={(time) => {
-          const audio = audioRef.current;
-          if (!audio) return;
-          audio.currentTime = time;
-          setCurrentTime(time);
-          if (audio.paused) {
-            if (audioContextRef.current?.state === 'suspended') {
-              void audioContextRef.current.resume().catch(() => {});
-            }
-            void audio.play().catch(() => {});
-          }
-        }}
+        onSeek={(time) => seekAudioToTime(time, false)}
+        onSeekAndPlay={(time) => seekAudioToTime(time, true)}
         onToggleShuffle={() => setShuffle((s) => !s)}
         onToggleRepeat={() => setRepeat((r) => !r)}
         onVolumeChange={setVolume}
@@ -3023,26 +3583,39 @@ export default function App() {
         }}
         onSetLyricLoop={(loop) => setLyricLoop(loop)}
         onClearLyricLoop={() => setLyricLoop(null)}
+        onUpdateLyricSync={(trackId, offset, scale) =>
+          void handleUpdateLyricSync(trackId, offset, scale)
+        }
       />
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="모바일 하단 탭"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-[#0B0D10]/95 backdrop-blur-md grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-[#0B0D10]/95 backdrop-blur-md grid grid-cols-5 items-center"
       >
         {[
+          {id: 'home' as const, label: '홈', icon: Home},
           {id: 'playlists' as const, label: '플레이리스트', icon: ListMusic},
           {id: 'vault' as const, label: '보관함', icon: HardDriveDownload},
-          {id: 'add' as const, label: '곡 추가', icon: Plus},
+          {id: 'add' as const, label: '링크 추가', icon: Link2},
           {id: 'security' as const, label: '보안', icon: Shield},
         ].map((item) => {
           const Icon = item.icon;
-          const active = activeTab === item.id;
+          const active =
+            item.id === 'add'
+              ? activeTab === 'add' && addStudioMode !== 'search'
+              : activeTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                if (item.id === 'add') {
+                  openAddStudio('link');
+                } else {
+                  setActiveTab(item.id);
+                }
+              }}
               className={`flex flex-col items-center justify-center h-full transition-colors ${
                 active ? 'text-[var(--brand-accent)]' : 'text-zinc-500 dark:text-zinc-400'
               }`}
@@ -3062,7 +3635,9 @@ export default function App() {
         history={history}
         initialCreationMode={builderInitialMode}
         creatingStatus={playlistCreatingStatus}
-        onCreatePlaylist={handleCreatePlaylist}
+        onCreatePlaylist={async (payload) => {
+          await handleCreatePlaylist(payload);
+        }}
       />
 
       <PlatformExportModal

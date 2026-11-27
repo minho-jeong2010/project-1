@@ -78,9 +78,16 @@ export const PlaylistBuilderModal: React.FC<PlaylistBuilderModalProps> = ({
     setRecommendCountInput(String(clamped));
   };
 
-  // Sync mode and smart default selection whenever modal opens
+  const wasOpenRef = useRef(false);
+
+  // Sync mode and smart default selection only when modal transitions from closed to open
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setCreationMode(initialCreationMode);
     setThemePrompt('');
     setRecommendCount(10);
@@ -717,6 +724,11 @@ export const PlaylistBuilderModal: React.FC<PlaylistBuilderModalProps> = ({
                             src={isSafeDisplayUrl(track.artworkUrl) ? track.artworkUrl : pickStudioCover(track.title)}
                             alt={track.title}
                             referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              if (e.currentTarget.dataset.fallbackApplied) return;
+                              e.currentTarget.dataset.fallbackApplied = '1';
+                              e.currentTarget.src = pickStudioCover(track.title);
+                            }}
                             className="w-10 h-10 rounded-md object-cover shrink-0 bg-zinc-200 dark:bg-zinc-800"
                           />
                           <div className="min-w-0">

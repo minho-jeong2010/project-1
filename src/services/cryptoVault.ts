@@ -357,11 +357,15 @@ class EncryptedVaultService {
 
   async loadDecryptedAudioBlob(trackId: string): Promise<Blob | null> {
     if (!this.activeKey) return null;
-    const db = await openDatabase();
-    const rec = await idbGet<EncryptedPayload>(db, STORE_AUDIO, trackId);
-    if (!rec) return null;
-    const plain = await decryptBuffer(this.activeKey, rec.iv, rec.ciphertext);
-    return new Blob([plain], {type: 'audio/mpeg'});
+    try {
+      const db = await openDatabase();
+      const rec = await idbGet<EncryptedPayload>(db, STORE_AUDIO, trackId);
+      if (!rec) return null;
+      const plain = await decryptBuffer(this.activeKey, rec.iv, rec.ciphertext);
+      return new Blob([plain], {type: 'audio/mpeg'});
+    } catch {
+      return null;
+    }
   }
 
   async deleteAudio(trackId: string): Promise<void> {
