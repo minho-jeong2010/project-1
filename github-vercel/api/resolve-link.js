@@ -1,5 +1,20 @@
 const { setCors, sendJson, readJsonBody, searchDeezerServer, searchItunesServer } = require('./_shared');
 
+function extractYouTubeId(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.includes('youtu.be')) {
+      return u.pathname.replace(/^\//, '').split('/')[0] || '';
+    }
+    if (u.hostname.includes('youtube.com') || u.hostname.includes('youtube-nocookie.com')) {
+      if (u.searchParams.get('v')) return u.searchParams.get('v');
+      const m = u.pathname.match(/\/(?:shorts|embed|live)\/([^/?#]+)/);
+      if (m) return m[1];
+    }
+  } catch {}
+  return '';
+}
+
 module.exports = async function handler(req, res) {
   if (setCors(req, res)) return;
   try {
@@ -26,19 +41,47 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    const ytId = extractYouTubeId(url);
     let meta = null;
-    try {
-      const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`, {
-        signal: AbortSignal.timeout(6000),
-      });
-      if (r.ok) meta = await r.json();
-    } catch {}
+    if (ytId) {
+      try {
+        const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`, {
+          signal: AbortSignal.timeout(4500),
+        });
+        if (r.ok) meta = await r.json();
+      } catch {}
+    }
+    if (!meta || !meta.title) {
+      try {
+        const r = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (r.ok) meta = await r.json();
+      } catch {}
+    }
 
     if (!meta || !meta.title) {
+      if (ytId) {
+        return sendJson(res, 200, {
+          query: ytId,
+          candidates: [{
+            id: `yt-${ytId}`,
+            videoId: ytId,
+            title: `YouTube 트랙 (${ytId})`,
+            artist: 'YouTube',
+            album: 'YouTube',
+            artworkUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+            durationSec: 180,
+            previewUrl: '',
+            externalUrl: `https://www.youtube.com/watch?v=${ytId}`,
+          }],
+        });
+      }
       return sendJson(res, 404, { error: '링크에서 곡 제목을 추출하지 못했습니다. 곡명으로 검색해 주세요.', candidates: [] });
     }
 
     const cleanedTitle = String(meta.title)
+      .replace(/【[^】]*】/g, ' ')
       .replace(/\((official|mv|m\/v|music video|lyric video|audio|live|full ver\.?)[^)]*\)/gi, '')
       .replace(/\[(official|mv|m\/v|music video|lyric video|audio|live)[^\]]*\]/gi, '')
       .replace(/\s+/g, ' ')
@@ -52,16 +95,34 @@ module.exports = async function handler(req, res) {
       : cleanedTitle;
 
     const [dz, it] = await Promise.all([
-      searchDeezerServer(query, 10),
-      searchItunesServer(query, 8),
+      searchDeezerServer(query, 8),
+      searchItunesServer(query, 6),
     ]);
-    const seen = new Set();
+
     const candidates = [];
+    if (ytId) {
+      candidates.push({
+        id: `yt-${ytId}`,
+        videoId: ytId,
+        title: cleanedTitle || meta.title,
+        artist: cleanedAuthor || 'YouTube',
+        album: 'YouTube',
+        artworkUrl: meta.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+        durationSec: dz[0]?.durationSec || it[0]?.durationSec || 180,
+        previewUrl: dz[0]?.previewUrl || it[0]?.previewUrl || '',
+        externalUrl: `https://www.youtube.com/watch?v=${ytId}`,
+      });
+    }
+
+    const seen = new Set();
     for (const c of [...dz, ...it]) {
       const k = `${c.title} ${c.artist}`.toLowerCase().replace(/[^a-z0-9가-힣ぁ-んァ-ヶ一-龠]/g, '');
       if (!k || seen.has(k)) continue;
       seen.add(k);
-      candidates.push(c);
+      candidates.push({
+        ...c,
+        videoId: ytId || undefined,
+      });
     }
     return sendJson(res, 200, {
       query,

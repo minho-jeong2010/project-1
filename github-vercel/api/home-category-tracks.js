@@ -105,6 +105,7 @@ module.exports = async function handler(req, res) {
           if (!hit) return null;
           return {
             ...hit,
+            videoId: v.videoId,
             artworkUrl: hit.artworkUrl || v.artworkUrl,
             externalUrl: v.externalUrl,
             publishedText: v.publishedText || formatAgeDaysKo(v.publishedAgeDays),
